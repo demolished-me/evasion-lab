@@ -93,11 +93,14 @@ const (
 var youtubeProbeTLS func(*tls.Config)
 
 type youtubeMux struct {
-	dial        func(context.Context, string, string) (net.Conn, error)
-	mu          sync.Mutex
-	base        proxy.StrategyProvider
-	scope       *config.DomainSet
-	active      string
+	dial   func(context.Context, string, string) (net.Conn, error)
+	mu     sync.Mutex
+	base   proxy.StrategyProvider
+	scope  *config.DomainSet
+	active string
+	// image — отдельный профиль для узлов превью (ytimg.com); пусто — как у
+	// остального YouTube. Нужен там, где сайт и видео идут, а картинки нет.
+	image       string
 	choices     map[string]proxy.Selection
 	leases      map[youtubeLease]string
 	media       string
@@ -117,7 +120,7 @@ type youtubeMux struct {
 
 func newYouTubeMux(base proxy.StrategyProvider, scope *config.DomainSet) (*youtubeMux, error) {
 	p := &youtubeMux{base: base, scope: scope, active: "current", choices: map[string]proxy.Selection{}, leases: map[youtubeLease]string{}, wake: make(chan struct{}, 1)}
-	for _, name := range youtubetune.Profiles {
+	for _, name := range append(append([]string{}, youtubetune.Profiles...), youtubetune.ImageProfiles...) {
 		if name == "current" {
 			continue
 		}
@@ -140,7 +143,8 @@ func (p *youtubeMux) Select(m proxy.ConnMeta) proxy.Selection {
 	var cancelRound context.CancelFunc
 	p.mu.Lock()
 	name := p.active
-	if lease, ok := p.leases[youtubeLease{m.LocalPort, m.Host, m.Port}]; ok {
+	lease, leased := p.leases[youtubeLease{m.LocalPort, m.Host, m.Port}]
+	if leased {
 		name = lease
 	} else {
 		now := time.Now()
@@ -165,6 +169,11 @@ func (p *youtubeMux) Select(m proxy.ConnMeta) proxy.Selection {
 	}
 	if name == "active" {
 		name = p.active
+	}
+	// Проба с именем профиля проверяет именно его; живой трафик и проверка
+	// «как сейчас» берут для превью их отдельный профиль.
+	if (!leased || lease == "active") && p.image != "" && youtubetune.IsImageHost(m.SNI) {
+		name = p.image
 	}
 	p.mu.Unlock()
 	if cancelRound != nil {
@@ -224,6 +233,12 @@ func (p *youtubeMux) flaky() (hellos, retx int, bad bool) {
 	}
 	p.liveHellos, p.liveRetx = 0, 0
 	return hellos, retx, retx*100 >= hellos*youtubeFlakyPercent
+}
+func (p *youtubeMux) setImage(name string) { p.mu.Lock(); p.image = name; p.mu.Unlock() }
+func (p *youtubeMux) imageProfile() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.image
 }
 func (p *youtubeMux) current() string { p.mu.Lock(); defer p.mu.Unlock(); return p.active }
 func (p *youtubeMux) mediaHost() (string, bool) {
@@ -517,11 +532,66 @@ func (a *youtubeRecovery) candidates(ctx context.Context, old string) <-chan str
 	return results
 }
 
+// youtubeOnlyImageFailed — сайт и видеосеть прошли, не прошли только превью.
+func youtubeOnlyImageFailed(checks []youtubeCheck) bool {
+	if len(checks) != 3 {
+		return false
+	}
+	failed := false
+	for _, check := range checks {
+		if check.Target == "image" {
+			failed = !check.OK
+		} else if !check.OK {
+			return false
+		}
+	}
+	return failed
+}
+
+// scanImage ищет профиль, на котором превью проходят youtubeScanPasses раз
+// подряд при обеих формах рукопожатия. Пробы идут по своим портам (leases) и
+// живой трафик не трогают. Пустая строка — такого профиля нет.
+func (a *youtubeRecovery) scanImage(ctx context.Context) string {
+	skip := a.p.imageProfile()
+	if skip == "" {
+		skip = a.p.current()
+	}
+	order := append([]string{"split-sld", "split", "split-forward", "fake-sld", "multisplit", "fake-multisplit", "fake-disorder", "fake-forward", "fake-split", "overlap", "fake-overlap"}, youtubetune.ImageProfiles...)
+	for _, name := range order {
+		if name == skip {
+			continue
+		}
+		passed := true
+		for pass := 0; pass < youtubeScanPasses && passed; pass++ {
+			for _, short := range []bool{false, true} {
+				if ctx.Err() != nil {
+					return ""
+				}
+				passed = passed && youtubeImageOK(a.measure(ctx, name, short))
+			}
+		}
+		if passed {
+			return name
+		}
+	}
+	return ""
+}
+
+func youtubeImageOK(checks []youtubeCheck) bool {
+	for _, check := range checks {
+		if check.Target == "image" {
+			return check.OK
+		}
+	}
+	return false
+}
+
 func (a *youtubeRecovery) resetNetwork(id string, clearMedia bool) {
 	a.network = id
 	a.warm = a.load(id)
 	a.p.mu.Lock()
 	defer a.p.mu.Unlock()
+	a.p.image = ""
 	a.p.active = a.warm
 	if a.p.active == "" {
 		a.p.active = "current"
@@ -705,6 +775,35 @@ func (a *youtubeRecovery) round(ctx context.Context) time.Duration {
 		return 30 * time.Second
 	}
 	a.lastScan = time.Now()
+	if youtubeOnlyImageFailed(checks) {
+		// Сайт и видео идут, не грузятся только превью: общий профиль не
+		// трогаем, а узлам превью подбираем свой.
+		a.state.Phase = "recovering"
+		a.emit()
+		name := a.scanImage(ctx)
+		if ctx.Err() != nil || a.identity() != id {
+			return 0
+		}
+		if name == "" {
+			if a.log != nil {
+				a.log.Warn("YouTube: превью (i.ytimg.com) не открываются ни на одном профиле, остальной YouTube работает")
+			}
+			a.state.Phase = "unavailable"
+			a.emit()
+			return 30 * time.Second
+		}
+		a.p.setImage(name)
+		if a.log != nil {
+			a.log.Info("YouTube: для превью подобран отдельный профиль", "профиль", name)
+		}
+		a.consecutive = 0
+		a.failureByShape = [2]int{}
+		a.state.Failures = 0
+		a.state.Switches++
+		a.state.Phase = "recovered"
+		a.emit()
+		return youtubeRetryDelay
+	}
 	old := a.p.current()
 	a.state.Phase = "recovering"
 	a.emit()

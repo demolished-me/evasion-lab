@@ -19,6 +19,16 @@ var Domains = []string{
 }
 var Profiles = []string{"current", "split", "overlap", "multisplit", "split-forward", "fake-split", "fake-overlap", "fake-multisplit", "fake-disorder", "fake-forward", "split-sld", "fake-sld"}
 
+// ImageProfiles — дополнительные профили только для узлов превью (ytimg.com):
+// их пробуют, когда сайт и видео идут, а картинки нет ни на одном общем профиле.
+var ImageProfiles = []string{"cover-568", "fake-ttl-sld", "fake-badsum-sld"}
+
+// IsImageHost сообщает, что узел отдаёт превью YouTube.
+func IsImageHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "ytimg.com" || strings.HasSuffix(host, ".ytimg.com")
+}
+
 func fakeBurst(inner string, count int, badseqDelta uint64) string {
 	fake := `{"kind":"tamper","params":{"field":"tcp_seq","mode":"add","value":` + strconv.FormatUint(badseqDelta, 10) + `},"left":{"kind":"tamper","params":{"field":"payload","mode":"replace","preset":"tls_clienthello_google"},"left":{"kind":"send"}}}`
 	action := inner
@@ -40,6 +50,14 @@ func Profile(name string, current *strategy.Strategy) (*strategy.Strategy, error
 		action = `{"kind":"fragment","params":{"proto":"tcp","at":"inside_sni","order":"reverse"},"left":{"kind":"send"},"right":{"kind":"send"}}`
 	case "overlap":
 		action = `{"kind":"tcp_overlap","params":{"preset":"tls_cover_681"}}`
+	case "cover-568":
+		action = `{"kind":"tcp_overlap","params":{"preset":"tls_cover_568_vk","offset":1}}`
+	case "fake-ttl-sld", "fake-badsum-sld":
+		tamper := `{"field":"ipv4_ttl","mode":"auto_ttl","value":1}`
+		if name == "fake-badsum-sld" {
+			tamper = `{"field":"tcp_checksum","mode":"corrupt"}`
+		}
+		action = `{"kind":"duplicate","left":{"kind":"tamper","params":` + tamper + `,"left":{"kind":"tamper","params":{"field":"payload","mode":"replace","preset":"tls_clienthello_google"},"left":{"kind":"send"}}},"right":{"kind":"fragment","params":{"proto":"tcp","at":"inside_sld","order":"forward"},"left":{"kind":"send"},"right":{"kind":"send"}}}`
 	case "multisplit":
 		action = `{"kind":"tcp_overlap","params":{"preset":"tls_cover_681","offset":1}}`
 	case "split-forward":

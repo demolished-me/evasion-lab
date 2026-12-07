@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,6 +195,9 @@ func startDiscordSelfCheck(ctx context.Context, route netbind.Route, logger *slo
 			logger.Info("самопроверка Discord: большая загрузка", "маршрут", path.name, "итог", download)
 			// Подбор стратегии по срывам уместен только там, где проверка идёт
 			// под обходом; через VPN срыв к стратегиям отношения не имеет.
+			if !downloaded {
+				logger.Warn("самопроверка Discord: контроль сети Cloudflare", "маршрут", path.name, "итог", discordControlCheck(ctx, path.dial))
+			}
 			discordUpdateSelfCheck(ctx, path.name, path.dial, !route.Tunnel, downloaded, logger)
 		}
 		if !route.Tunnel {
@@ -310,6 +314,85 @@ func discordDownloadCheck(ctx context.Context, dial netbind.DialContextFunc) (st
 		return fmt.Sprintf("страница ok (%d байт); скрипт ОБОРВАН на %d байт за %d мс: %v", pageBytes, assetBytes, time.Since(start).Milliseconds(), err), false
 	}
 	return fmt.Sprintf("страница ok (%d байт); скрипт ok (%d байт за %d мс)", pageBytes, assetBytes, time.Since(start).Milliseconds()), true
+}
+
+const (
+	discordControlHost  = "speed.cloudflare.com"
+	discordControlBytes = 128 << 10
+)
+
+// discordControlFetch качает discordControlBytes с контрольного узла
+// Cloudflare. addrHost — чей адрес набирается: сам контрольный узел или узел
+// Discord (то же имя, но адрес Discord). Возвращает число полученных байт тела.
+func discordControlFetch(ctx context.Context, dial netbind.DialContextFunc, addrHost string) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	transport := &http.Transport{
+		Proxy:              nil,
+		DisableCompression: true,
+		DisableKeepAlives:  true,
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dial(ctx, "tcp4", net.JoinHostPort(addrHost, "443"))
+		},
+	}
+	defer transport.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://"+discordControlHost+"/__down?bytes="+strconv.Itoa(discordControlBytes), nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := (&http.Client{Transport: transport}).Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, discordControlBytes))
+	if err == nil && resp.StatusCode != http.StatusOK {
+		err = fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return n, err
+}
+
+// discordControlFrozen — загрузка не дошла по тайм-ауту: данные перестали
+// идти. Отказ сервера (чужое имя на адресе, код HTTP) заморозкой не считается.
+func discordControlFrozen(n int64, err error) bool {
+	if err == nil || n >= discordControlBytes {
+		return false
+	}
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// discordControlVerdict объясняет, что именно режет провайдер, по двум
+// загрузкам: с постороннего узла Cloudflare и с адреса Discord под посторонним
+// именем. Имён Discord в них нет, поэтому они показывают сеть как есть.
+func discordControlVerdict(siteBytes int64, siteErr error, addrBytes int64, addrErr error) string {
+	part := func(n int64, err error) string {
+		switch {
+		case err == nil:
+			return fmt.Sprintf("ok (%d байт)", n)
+		case discordControlFrozen(n, err):
+			return fmt.Sprintf("заморожено на %d байт", n)
+		}
+		return fmt.Sprintf("сервер ответил отказом (%v)", err)
+	}
+	verdict := "по адресу провайдер не режет: Discord он узнаёт по имени узла, помогает только подбор стратегии"
+	switch {
+	case discordControlFrozen(siteBytes, siteErr):
+		verdict = "провайдер замораживает сеть Cloudflare по адресам: локальный обход здесь бессилен, нужен внешний VPN"
+	case discordControlFrozen(addrBytes, addrErr):
+		verdict = "провайдер замораживает адреса Discord независимо от имени узла: локальный обход здесь бессилен, нужен внешний VPN"
+	case addrErr != nil:
+		verdict = "сеть Cloudflare отвечает; адрес Discord постороннее имя не обслуживает, проверка по адресу не удалась"
+	}
+	return fmt.Sprintf("посторонний узел Cloudflare: %s; адрес Discord с посторонним именем: %s; вывод: %s",
+		part(siteBytes, siteErr), part(addrBytes, addrErr), verdict)
+}
+
+func discordControlCheck(ctx context.Context, dial netbind.DialContextFunc) string {
+	siteBytes, siteErr := discordControlFetch(ctx, dial, discordControlHost)
+	addrBytes, addrErr := discordControlFetch(ctx, dial, "discord.com")
+	return discordControlVerdict(siteBytes, siteErr, addrBytes, addrErr)
 }
 
 const (

@@ -808,3 +808,39 @@ func TestYouTubeFlakyProfileIsReplacedByLiveRetransmits(t *testing.T) {
 		t.Fatal("profile changed on too little traffic")
 	}
 }
+
+func TestYouTubeImageGetsOwnProfileWithoutSwitchingSite(t *testing.T) {
+	a, _ := recoveryFixture(t)
+	a.measure = func(_ context.Context, name string, _ bool) []youtubeCheck {
+		if name == "active" {
+			name = a.p.imageProfile()
+		}
+		return []youtubeCheck{{Target: "site", OK: true}, {Target: "image", OK: name == "cover-568"}, {Target: "media_transport", OK: true}}
+	}
+	a.round(context.Background())
+	a.round(context.Background())
+	if a.p.current() != "current" || a.p.imageProfile() != "cover-568" || a.state.Phase != "recovered" {
+		t.Fatalf("site=%q image=%q phase=%q", a.p.current(), a.p.imageProfile(), a.state.Phase)
+	}
+	image := a.p.Select(proxy.ConnMeta{IsClientHello: true, SNI: "i.ytimg.com", Host: "i.ytimg.com", PayloadLength: 1800})
+	site := a.p.Select(proxy.ConnMeta{IsClientHello: true, SNI: "www.youtube.com", Host: "www.youtube.com", PayloadLength: 1800})
+	if image.Strategy == nil || image.Strategy != a.p.choices["cover-568"].Strategy || site.Strategy != nil {
+		t.Fatalf("image=%v site=%v", image.Strategy, site.Strategy)
+	}
+	a.round(context.Background())
+	if a.state.Phase == "degraded" || a.state.Phase == "unavailable" {
+		t.Fatalf("image profile not used by the health check: %q", a.state.Phase)
+	}
+}
+
+func TestYouTubeImageScanFailureKeepsProfiles(t *testing.T) {
+	a, _ := recoveryFixture(t)
+	a.measure = func(context.Context, string, bool) []youtubeCheck {
+		return []youtubeCheck{{Target: "site", OK: true}, {Target: "image"}, {Target: "media_transport", OK: true}}
+	}
+	a.round(context.Background())
+	a.round(context.Background())
+	if a.p.current() != "current" || a.p.imageProfile() != "" || a.state.Phase != "unavailable" {
+		t.Fatalf("site=%q image=%q phase=%q", a.p.current(), a.p.imageProfile(), a.state.Phase)
+	}
+}
