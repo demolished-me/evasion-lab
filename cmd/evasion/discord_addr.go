@@ -61,6 +61,10 @@ var discordAddrOwnHosts = []string{"discord.com", "gateway.discord.gg", "cdn.dis
 // когда все собственные адреса Discord заморожены.
 var discordAddrPoolHosts = []string{"www.cloudflare.com", "cdnjs.cloudflare.com", "speed.cloudflare.com", "one.one.one.one"}
 
+// discordAddrPorts — порты HTTPS сети Cloudflare. Управляющее соединение
+// голосового канала Discord открывает не только на 443, но и на остальных.
+var discordAddrPorts = map[string]bool{"443": true, "2053": true, "2083": true, "2087": true, "2096": true, "8443": true}
+
 type discordAddrPicker struct {
 	base   netbind.DialContextFunc
 	log    *slog.Logger
@@ -401,7 +405,7 @@ func (p *discordAddrPicker) recheck() {
 // сертификат этого узла; всё остальное и любой отказ идут обычным путём.
 func (p *discordAddrPicker) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
-	if err != nil || port != "443" || !discordAddrHost(host) || net.ParseIP(host) != nil {
+	if err != nil || !discordAddrPorts[port] || !discordAddrHost(host) || net.ParseIP(host) != nil {
 		return p.base(ctx, network, addr)
 	}
 	p.mu.Lock()

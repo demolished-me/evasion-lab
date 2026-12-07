@@ -62,7 +62,7 @@ func TestDiscordAddrPrefersWorkingOwnAddress(t *testing.T) {
 		t.Fatalf("unverified host dialed %s", got)
 	}
 	// Голос, пакеты обновления и посторонние порты не трогаются.
-	for _, addr := range []string{"c-arn07.discord.media:443", "stable.dl2.discordapp.net:443", "discord.com:2053", "example.com:443"} {
+	for _, addr := range []string{"c-arn07.discord.media:443", "stable.dl2.discordapp.net:443", "discord.com:80", "example.com:443"} {
 		if got := f.dial(addr); got != addr {
 			t.Fatalf("%s dialed %s", addr, got)
 		}
@@ -143,5 +143,8 @@ func TestDiscordAddrCarriesVoiceSignallingWhenAddressServesIt(t *testing.T) {
 	f.p.scan(context.Background())
 	if got := f.dial("c-arn06-0e912530.discord.media:443"); got != "162.159.136.232:443" {
 		t.Fatalf("voice signalling dialed %s", got)
+	}
+	if got := f.dial("c-arn06-0e912530.discord.media:2096"); got != "162.159.136.232:2096" {
+		t.Fatalf("voice signalling on an alternate port dialed %s", got)
 	}
 }
