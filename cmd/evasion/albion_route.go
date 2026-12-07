@@ -180,6 +180,8 @@ type warpUDPRoute struct {
 	open    func(context.Context, *slog.Logger) (*tunnel.Tunnel, error)
 	route   func(netip.Addr) bool
 	filter  string
+	// priority — приоритет перехвата; нулевой — как у игрового канала.
+	priority int16
 	// carried вызывается, когда потоки начали идти через туннель или туннель
 	// сменился: внешний адрес клиента стал другим.
 	carried func()
@@ -217,7 +219,7 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 	}
 	link := newAlbionLink(first)
 	defer link.close()
-	bridge, err := gameproxy.Start(ctx, gameproxy.Options{UDP: true, Owner: gamefilter.NewOwners(o), Route: r.route, ListenUDP: link.ListenUDP, Filter: r.filter})
+	bridge, err := gameproxy.Start(ctx, gameproxy.Options{UDP: true, Owner: gamefilter.NewOwners(o), Route: r.route, ListenUDP: link.ListenUDP, Filter: r.filter, Priority: r.priority})
 	if err != nil {
 		return err
 	}

@@ -31,6 +31,9 @@ type Options struct {
 	// Filter сужает перехват до нужных пакетов (язык WinDivert); пустой — весь
 	// исходящий TCP и UDP.
 	Filter string
+	// Priority — приоритет перехвата WinDivert; нулевой — 200 (раньше игрового
+	// фильтра).
+	Priority int16
 }
 type Bridge struct{}
 

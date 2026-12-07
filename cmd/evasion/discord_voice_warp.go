@@ -27,6 +27,10 @@ const (
 	// него — только потоки самого клиента Discord. Прочий UDP машины канал не
 	// видит вовсе.
 	discordVoiceWARPFilter = "udp and " + voiceMediaPorts
+	// Ниже игрового фильтра (100): игра на тех же портах сначала проходит
+	// свой фильтр. Выше десинка голоса (0): звук клиента уходит в туннель
+	// раньше, чем к нему применились бы подделки.
+	discordVoiceWARPPriority = 50
 )
 
 // discordVoiceClients — исполняемые файлы клиента Discord.
@@ -42,7 +46,8 @@ func discordVoiceWARPRoute(dir string, images []string) warpUDPRoute {
 		open: func(ctx context.Context, logger *slog.Logger) (*tunnel.Tunnel, error) {
 			return openUDPWARP(ctx, dir, discordVoiceWARPStateFile, discordVoiceWARPProfileFile, logger)
 		},
-		filter: discordVoiceWARPFilter,
+		filter:   discordVoiceWARPFilter,
+		priority: discordVoiceWARPPriority,
 		// Голосовой сервер запомнил внешний адрес клиента по прежнему пути:
 		// клиент должен открыть голосовой поток заново, уже из туннеля.
 		carried: func() {
