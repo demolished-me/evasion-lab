@@ -579,6 +579,7 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 	owner := newTelegramUDPOwner()
 	tgEngine := newTelegramCallEngine(owner, newTelegramReflectorTracker())
 	tuner := newVoiceTuner(voiceRecipePath)
+	flows := newVoiceFlows(ctx, logger)
 	diagnosticsCtx, stopDiagnostics := context.WithCancel(ctx)
 	diagnosticsDone := make(chan struct{})
 	go func() {
@@ -609,9 +610,14 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 		}
 		if pkt.Dir == core.DirectionInbound {
 			tgEngine.ObserveInbound(pkt)
-			if isDiscordVoiceReply(pkt) && tuner.reply() {
-				logger.Info("десинк голоса: сервер Discord ответил, способ закреплён",
-					"способ", tuner.recipe().name, "запросов", tuner.requests, "ответов", tuner.replies)
+			if isDiscordVoiceReply(pkt) {
+				if tuner.reply() {
+					logger.Info("десинк голоса: сервер Discord ответил, способ закреплён",
+						"способ", tuner.recipe().name, "запросов", tuner.requests, "ответов", tuner.replies)
+				}
+				if server, ok := voiceReplySource(pkt); ok {
+					flows.Watch(server)
+				}
 			}
 			if err := conn.Send(pkt); err != nil {
 				logger.Warn("десинк голоса: не удалось пропустить входящий пакет", "ошибка", err)
