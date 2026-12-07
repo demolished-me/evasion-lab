@@ -121,7 +121,7 @@ func TestDiscordAddrAdoptsFirstWorkingAddressPinsHostsAndRemembers(t *testing.T)
 	// Следующий запуск берёт запомненный адрес до всякой проверки.
 	next := newAddrFixture(nil, nil, map[string]bool{"162.159.136.232|discord.com": true})
 	next.p.path = f.p.path
-	next.p.restore(context.Background())
+	next.p.restore()
 	if got := next.dial("discord.com:443"); got != "162.159.136.232:443" {
 		t.Fatalf("restored picker dialed %s", got)
 	}

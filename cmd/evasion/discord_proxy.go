@@ -94,6 +94,7 @@ func startDiscordWatchProxy(parent context.Context, listen string, logger *slog.
 			(*report)(host)
 		}
 	}}
+	picker.restore()
 	pickerDone := make(chan struct{})
 	go func() { picker.run(ctx); close(pickerDone) }()
 	go func() {
