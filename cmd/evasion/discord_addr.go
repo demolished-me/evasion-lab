@@ -50,7 +50,7 @@ type discordAddrSaved struct {
 	Known []string `json:"known,omitempty"`
 	// Pinned — узел → адрес, как они были закреплены в hosts.
 	Pinned map[string]string `json:"pinned,omitempty"`
-	At    time.Time `json:"at"`
+	At     time.Time         `json:"at"`
 }
 
 // discordAddrOwnHosts — узлы Discord за Cloudflare: их адреса проверяются
