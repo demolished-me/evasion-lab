@@ -590,8 +590,8 @@ func youtubeImageOK(checks []youtubeCheck) bool {
 }
 
 func (a *youtubeRecovery) resetNetwork(id string, clearMedia bool) {
-	if a.imagePin != nil {
-		a.imagePin.clear()
+	if a.imagePin != nil && a.network != "" && a.network != id {
+		a.imagePin.forget()
 	}
 	a.network = id
 	a.warm = a.load(id)
@@ -786,24 +786,25 @@ func (a *youtubeRecovery) round(ctx context.Context) time.Duration {
 		// трогаем, а узлам превью подбираем свой.
 		a.state.Phase = "recovering"
 		a.emit()
-		name := a.scanImage(ctx)
+		// Сначала адреса: если провайдер гасит сам адрес узла превью, профиль
+		// не поможет, а проверка адресов короче перебора профилей.
+		pinned := a.imagePin != nil && a.imagePin.pin(ctx)
 		if ctx.Err() != nil || a.identity() != id {
 			return 0
 		}
-		if name == "" {
-			if a.log != nil {
-				a.log.Warn("YouTube: превью (i.ytimg.com) не открываются ни на одном профиле, остальной YouTube работает; проверяются другие адреса")
-			}
-			pinned := a.imagePin != nil && a.imagePin.pin(ctx)
+		if !pinned {
+			name := a.scanImage(ctx)
 			if ctx.Err() != nil || a.identity() != id {
 				return 0
 			}
-			if !pinned {
+			if name == "" {
+				if a.log != nil {
+					a.log.Warn("YouTube: превью (i.ytimg.com) не открываются ни с одного адреса и ни на одном профиле, остальной YouTube работает")
+				}
 				a.state.Phase = "unavailable"
 				a.emit()
 				return 30 * time.Second
 			}
-		} else {
 			a.p.setImage(name)
 			if a.log != nil {
 				a.log.Info("YouTube: для превью подобран отдельный профиль", "профиль", name)
@@ -939,7 +940,7 @@ func (a *youtubeRecovery) logState() {
 }
 func (a *youtubeRecovery) run(ctx context.Context) {
 	if a.imagePin != nil {
-		a.imagePin.clear()
+		a.imagePin.restore()
 		defer a.imagePin.clear()
 	}
 	defer func() { a.setFallback(false); a.state.Phase = "stopped"; a.emit() }()

@@ -871,8 +871,9 @@ func TestYouTubeImagePinnedToWorkingAddressWhenNoProfileHelps(t *testing.T) {
 	if applied != "10.0.0.2" || len(tried) != 2 || a.state.Phase != "recovered" || a.p.current() != "current" || a.p.imageProfile() != "" {
 		t.Fatalf("applied=%q tried=%v phase=%q", applied, tried, a.state.Phase)
 	}
+	before := cleared
 	a.resetNetwork("other", true)
-	if cleared != 1 {
+	if cleared != before+1 {
 		t.Fatalf("pin survived a network change: cleared=%d", cleared)
 	}
 }

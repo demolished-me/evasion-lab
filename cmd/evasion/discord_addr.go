@@ -49,7 +49,7 @@ type discordAddrSaved struct {
 
 // discordAddrOwnHosts — узлы Discord за Cloudflare: их адреса проверяются
 // первыми и только их соединения переводятся на подобранный адрес.
-var discordAddrOwnHosts = []string{"discord.com", "gateway.discord.gg", "cdn.discordapp.com", "updates.discord.com"}
+var discordAddrOwnHosts = []string{"discord.com", "gateway.discord.gg", "cdn.discordapp.com", "updates.discord.com", "media.discordapp.net", "discord.media"}
 
 // discordAddrPoolHosts — посторонние узлы той же сети: их адреса пробуются,
 // когда все собственные адреса Discord заморожены.
@@ -117,11 +117,12 @@ func pinnedDial(base netbind.DialContextFunc, ip string) netbind.DialContextFunc
 }
 
 // discordAddrHost сообщает, что узел Discord стоит за Cloudflare и его можно
-// вести через подобранный адрес. Голосовые узлы и узел пакетов обновления
-// живут на других адресах и сюда не входят.
+// вести через подобранный адрес. Сюда входят и узлы *.discord.media: по ним
+// идёт управляющее соединение голосового канала (сам звук идёт по UDP на
+// другие адреса). Узел пакетов обновления живёт в другой сети и не входит.
 func discordAddrHost(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, zone := range []string{"discord.com", "discord.gg"} {
+	for _, zone := range []string{"discord.com", "discord.gg", "discord.media", "discordapp.net"} {
 		if host == zone || strings.HasSuffix(host, "."+zone) {
 			return true
 		}

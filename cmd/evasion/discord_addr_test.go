@@ -133,3 +133,15 @@ func TestDiscordAddrAdoptsFirstWorkingAddressPinsHostsAndRemembers(t *testing.T)
 		t.Fatalf("stale address kept: %s", got)
 	}
 }
+
+func TestDiscordAddrCarriesVoiceSignallingWhenAddressServesIt(t *testing.T) {
+	f := newAddrFixture(
+		map[string][]string{"discord.com": {"162.159.136.232"}},
+		map[string]bool{"162.159.136.232": true},
+		map[string]bool{"162.159.136.232|c-arn06-0e912530.discord.media": true},
+	)
+	f.p.scan(context.Background())
+	if got := f.dial("c-arn06-0e912530.discord.media:443"); got != "162.159.136.232:443" {
+		t.Fatalf("voice signalling dialed %s", got)
+	}
+}

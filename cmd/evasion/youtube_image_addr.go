@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/fitting-1c/evasion/internal/hosts"
 )
@@ -50,6 +53,44 @@ type youtubeImagePin struct {
 	works func(ctx context.Context, ip string) bool
 	apply func(ip string) error
 	clear func()
+	// path — файл с адресом прошлого запуска; пустая строка — не запоминать.
+	path string
+}
+
+type youtubeImageSaved struct {
+	Addr string    `json:"addr"`
+	At   time.Time `json:"at"`
+}
+
+// restore закрепляет адрес прошлого запуска сразу при старте, чтобы превью
+// не ждали нового подбора. Негодный адрес заменит обычная проверка.
+func (y *youtubeImagePin) restore() {
+	y.clear()
+	if y.path == "" {
+		return
+	}
+	data, err := os.ReadFile(y.path)
+	if err != nil {
+		return
+	}
+	var saved youtubeImageSaved
+	if json.Unmarshal(data, &saved) != nil || time.Since(saved.At) > 7*24*time.Hour {
+		return
+	}
+	if addr := net.ParseIP(saved.Addr); addr == nil || addr.To4() == nil {
+		return
+	}
+	if y.apply(saved.Addr) == nil && y.log != nil {
+		y.log.Info("YouTube: превью закреплены за адресом прошлого запуска", "адрес", saved.Addr)
+	}
+}
+
+// forget снимает закрепление и забывает адрес: сеть сменилась.
+func (y *youtubeImagePin) forget() {
+	y.clear()
+	if y.path != "" {
+		_ = os.Remove(y.path)
+	}
 }
 
 func newYouTubeImagePin(p *youtubeMux, logger *slog.Logger) *youtubeImagePin {
@@ -77,11 +118,14 @@ func newYouTubeImagePin(p *youtubeMux, logger *slog.Logger) *youtubeImagePin {
 		},
 		apply: applyYouTubeImageBlock,
 		clear: clearYouTubeImageBlock,
+		path:  filepath.Join(defaultStateDir, "youtube-image-addr.json"),
 	}
 }
 
 // pin ищет рабочий адрес превью и закрепляет его. false — такого адреса нет.
 func (y *youtubeImagePin) pin(ctx context.Context) bool {
+	// Пока блок стоит, DNS отдаёт для узла превью только закреплённый адрес.
+	y.clear()
 	seen := map[string]bool{}
 	var tried []string
 	for _, host := range youtubeImageSources {
@@ -102,6 +146,11 @@ func (y *youtubeImagePin) pin(ctx context.Context) bool {
 					y.log.Warn("YouTube: рабочий адрес превью найден, но hosts закрыт для записи", "адрес", ip, "err", err)
 				}
 				return false
+			}
+			if y.path != "" {
+				if data, err := json.Marshal(youtubeImageSaved{Addr: ip, At: time.Now().UTC()}); err == nil {
+					_ = os.WriteFile(y.path, data, 0o644)
+				}
 			}
 			if y.log != nil {
 				y.log.Info("YouTube: превью закреплены за адресом, с которого картинка скачалась",
