@@ -18,7 +18,8 @@ func TestDiscordControlVerdict(t *testing.T) {
 		want      string
 	}{
 		{"both pass", discordControlBytes, nil, discordControlBytes, nil, "по имени узла"},
-		{"cloudflare frozen", 16384, context.DeadlineExceeded, 0, context.DeadlineExceeded, "сеть Cloudflare по адресам"},
+		{"all frozen", 16384, context.DeadlineExceeded, 0, context.DeadlineExceeded, "включая адреса Discord"},
+		{"only foreign host frozen", 4152, context.DeadlineExceeded, discordControlBytes, nil, "адреса Discord провайдер не режет"},
 		{"discord address frozen", discordControlBytes, nil, 4096, context.DeadlineExceeded, "адреса Discord независимо"},
 		{"address refuses foreign name", discordControlBytes, nil, 0, refused, "проверка по адресу не удалась"},
 	} {

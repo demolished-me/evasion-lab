@@ -376,14 +376,17 @@ func discordControlVerdict(siteBytes int64, siteErr error, addrBytes int64, addr
 		}
 		return fmt.Sprintf("сервер ответил отказом (%v)", err)
 	}
+	siteFrozen, addrFrozen := discordControlFrozen(siteBytes, siteErr), discordControlFrozen(addrBytes, addrErr)
 	verdict := "по адресу провайдер не режет: Discord он узнаёт по имени узла, помогает только подбор стратегии"
 	switch {
-	case discordControlFrozen(siteBytes, siteErr):
-		verdict = "провайдер замораживает сеть Cloudflare по адресам: локальный обход здесь бессилен, нужен внешний VPN"
-	case discordControlFrozen(addrBytes, addrErr):
+	case addrFrozen && siteFrozen:
+		verdict = "провайдер замораживает сеть Cloudflare по адресам, включая адреса Discord: локальный обход здесь бессилен, нужен внешний VPN"
+	case addrFrozen:
 		verdict = "провайдер замораживает адреса Discord независимо от имени узла: локальный обход здесь бессилен, нужен внешний VPN"
 	case addrErr != nil:
-		verdict = "сеть Cloudflare отвечает; адрес Discord постороннее имя не обслуживает, проверка по адресу не удалась"
+		verdict = "адрес Discord постороннее имя не обслуживает, проверка по адресу не удалась"
+	case siteFrozen:
+		verdict = "адреса Discord провайдер не режет (посторонний узел Cloudflare заморожен по своему адресу): Discord он узнаёт по имени узла, помогает только подбор стратегии"
 	}
 	return fmt.Sprintf("посторонний узел Cloudflare: %s; адрес Discord с посторонним именем: %s; вывод: %s",
 		part(siteBytes, siteErr), part(addrBytes, addrErr), verdict)
