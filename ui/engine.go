@@ -24,6 +24,9 @@ const (
 
 const (
 	logRingSize = 400
+	// logHistorySize — журнал для сохранения в файл: длиннее того, что показано
+	// в окне, чтобы в отчёт попали и первые минуты после запуска.
+	logHistorySize = 6000
 	// stopTimeout — сколько ждать штатной остановки после закрытия stdin,
 	// прежде чем убить процесс. Движку нужно закрыть WinDivert, сбросить
 	// rtctrack и журналы; обычно это доли секунды.
@@ -125,6 +128,7 @@ type engineManager struct {
 	discordProxy  string
 	discordForce  bool
 	logs          []LogLine
+	history       []LogLine
 	ready         chan struct{}
 	stopAsked     bool
 
@@ -254,6 +258,7 @@ func (m *engineManager) start(l layout, opts StartOptions, gameFlags ...string) 
 	m.telegramCalls = nil
 	m.discordProxyStats = nil
 	m.logs = nil
+	m.history = nil
 	m.stopAsked = false
 	m.crashedAt = time.Time{}
 	m.done = make(chan struct{})
@@ -434,6 +439,7 @@ func (m *engineManager) consumeLogLine(text string) {
 	if len(m.logs) > logRingSize {
 		m.logs = m.logs[len(m.logs)-logRingSize:]
 	}
+	m.keep(line)
 	switch {
 	case line.Level == "TEXT":
 		// main печатает итоговую ошибку команды одной строкой без JSON.
@@ -464,14 +470,31 @@ func (m *engineManager) consumeLogLine(text string) {
 	}
 }
 
+// keep дописывает строку в журнал для сохранения. Вызывается под m.mu.
+func (m *engineManager) keep(line LogLine) {
+	m.history = append(m.history, line)
+	if len(m.history) > logHistorySize+logHistorySize/4 {
+		m.history = append([]LogLine(nil), m.history[len(m.history)-logHistorySize:]...)
+	}
+}
+
+// logHistory возвращает копию журнала для сохранения.
+func (m *engineManager) logHistory() []LogLine {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]LogLine(nil), m.history...)
+}
+
 // note добавляет в журнал строку самой оболочки; ошибкой она не считается.
 func (m *engineManager) note(msg string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.logs = append(m.logs, LogLine{At: time.Now().Format(time.RFC3339), Level: "INFO", Msg: msg})
+	line := LogLine{At: time.Now().Format(time.RFC3339), Level: "INFO", Msg: msg}
+	m.logs = append(m.logs, line)
 	if len(m.logs) > logRingSize {
 		m.logs = m.logs[len(m.logs)-logRingSize:]
 	}
+	m.keep(line)
 }
 
 func attrSuffix(a string) string {

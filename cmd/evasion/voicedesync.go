@@ -610,13 +610,12 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 		}
 		if pkt.Dir == core.DirectionInbound {
 			tgEngine.ObserveInbound(pkt)
-			if isDiscordVoiceReply(pkt) {
-				if tuner.reply() {
-					logger.Info("десинк голоса: сервер Discord ответил, способ закреплён",
-						"способ", tuner.recipe().name, "запросов", tuner.requests, "ответов", tuner.replies)
-				}
-				if server, ok := voiceReplySource(pkt); ok {
-					flows.Watch(server)
+			if _, dstPort, ok := voiceUDPPorts(pkt); ok && flows.probes.owns(dstPort) {
+				// Ответ на проверочный запрос: его читает сама проверка.
+			} else if isDiscordVoiceReply(pkt) {
+				tuner.reply()
+				if server, clientPort, ok := voiceReplySource(pkt); ok {
+					flows.Watch(server, clientPort, tuner)
 				}
 			}
 			if err := conn.Send(pkt); err != nil {
@@ -648,11 +647,26 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 		}
 
 		ttl := hops.Default.FakeTTL(voicePacketDestination(pkt), 1, voiceDecoyTTL)
+		if srcPort, _, ok := voiceUDPPorts(pkt); ok {
+			if recipe, first, probe := flows.probes.outbound(srcPort); probe {
+				pkts := []capture.Packet{pkt}
+				if first {
+					pkts = buildVoiceRecipe(pkt, recipe, ttl)
+				}
+				for _, p := range pkts {
+					if err := conn.Send(p); err != nil {
+						logger.Warn("десинк голоса: не удалось отправить пакет", "ошибка", err)
+					}
+				}
+				continue
+			}
+		}
 		if _, target := buildVoiceDecoysFor(pkt, fool, ttl, voiceDecoyRepeats, payload, nil, nil); target == voiceTargetDiscord {
 			recipe, changed := tuner.request(time.Now())
 			if changed {
+				requests, replies := tuner.counts()
 				logger.Info("десинк голоса: сервер Discord не отвечает, взят другой способ",
-					"способ", recipe.name, "запросов", tuner.requests, "ответов", tuner.replies)
+					"способ", recipe.name, "запросов", requests, "ответов", replies)
 			}
 			for _, p := range buildVoiceRecipe(pkt, recipe, ttl) {
 				if err := conn.Send(p); err != nil {
@@ -660,10 +674,11 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 				}
 			}
 			acted++
-			if acted == 1 || time.Since(lastReport) >= voiceReportEvery {
+			if acted == 1 || changed || time.Since(lastReport) >= voiceReportEvery {
+				_, replies := tuner.counts()
 				logger.Info("десинк голоса применён (Discord IP discovery / STUN)",
 					"применено", acted, "датаграмм_udp", dgrams, "способ", recipe.name,
-					"ответов", tuner.replies, "адрес", voicePacketDestination(pkt).String())
+					"ответов", replies, "адрес", voicePacketDestination(pkt).String())
 				lastReport = time.Now()
 			}
 			if ctx.Err() != nil {

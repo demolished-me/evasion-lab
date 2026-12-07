@@ -285,6 +285,27 @@ select.field option { background: var(--tile-2); color: var(--ink); }
 .hello span { color: var(--ink-3); font-size: 11.5px; }
 .hello--warn strong { color: var(--warn); }
 .feed { max-height: 232px; overflow: auto; margin: 0 -8px; user-select: text; outline: none; }
+.feed-wrap { display: grid; min-width: 0; }
+.feed-bar { display: flex; justify-content: flex-end; padding: 0 0 8px; }
+.feed-save { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 13px 0 10px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--ink-2); background: var(--raise); transition: transform .5s var(--spring), background .3s, color .3s, box-shadow .4s; }
+.feed-save:hover { color: var(--ink); background: var(--raise-2); transform: translateY(-1px); }
+.feed-save:active { transform: scale(.96); }
+.feed-save--busy { color: var(--ink); cursor: progress; }
+.feed-save--done { color: var(--accent-ink); background: var(--accent); box-shadow: 0 6px 22px -8px var(--accent-glow); animation: feed-save-pop .55s var(--spring); }
+.feed-save--fail { color: #ff6b6b; animation: feed-save-shake .4s; }
+.feed-save__icon { flex: none; overflow: visible; }
+.feed-save__arrow { transition: transform .45s var(--spring), opacity .25s; }
+.feed-save:hover .feed-save__arrow { animation: feed-save-drop 1s var(--glide) infinite; }
+.feed-save__tray { transition: opacity .25s; }
+.feed-save__spin, .feed-save__check, .feed-save__cross { opacity: 0; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.feed-save--busy .feed-save__arrow, .feed-save--done .feed-save__arrow, .feed-save--fail .feed-save__arrow { opacity: 0; transform: translateY(6px); animation: none; }
+.feed-save--busy .feed-save__spin { opacity: 1; stroke-dasharray: 62 38; stroke-dashoffset: 0; transform-origin: 12px 12px; animation: gpad-spin .8s linear infinite; }
+.feed-save--busy .feed-save__tray, .feed-save--done .feed-save__tray, .feed-save--fail .feed-save__tray { opacity: 0; }
+.feed-save--done .feed-save__check, .feed-save--fail .feed-save__cross { opacity: 1; stroke-dashoffset: 0; transform: translateY(2px); animation: feed-save-draw .45s .1s var(--glide) backwards; }
+@keyframes feed-save-draw { from { stroke-dashoffset: 100; } }
+@keyframes feed-save-drop { 0% { transform: translateY(-3px); opacity: 0; } 35% { opacity: 1; } 70%, 100% { transform: translateY(2px); opacity: 1; } }
+@keyframes feed-save-pop { 0% { transform: scale(.9); } 55% { transform: scale(1.06); } 100% { transform: none; } }
+@keyframes feed-save-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
 .feed--empty { font-size: 12.5px; color: var(--ink-3); text-align: center; padding: 18px; margin: 0; }
 .feed__line { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; animation: swap .5s var(--glide) both; }
 .feed__line:hover { background: var(--well); }

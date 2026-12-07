@@ -218,14 +218,54 @@ export function Dialog({ open, onClose, title, text, icon, children }: { open: b
 /* ───────────── Журнал ───────────── */
 export type FeedLine = { at: string; level: string; msg: string; attrs: string };
 
-export function Feed({ logs, limit = 80, empty = "Здесь появятся события" }: { logs: FeedLine[]; limit?: number; empty?: string }) {
+// Кнопка сохранения журнала в файл. Живёт в углу блока журнала.
+function FeedSave({ onSave }: { onSave: () => Promise<string> }) {
+  const [phase, setPhase] = useState<"idle" | "busy" | "done" | "fail">("idle");
+  const [tip, setTip] = useState("");
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const save = async () => {
+    if (phase === "busy") return;
+    window.clearTimeout(timer.current);
+    setPhase("busy");
+    try {
+      const path = await onSave();
+      if (!path) { setPhase("idle"); return; }
+      setTip(path);
+      setPhase("done");
+    } catch (e) {
+      setTip(String(e));
+      setPhase("fail");
+    }
+    timer.current = window.setTimeout(() => setPhase("idle"), 2600);
+  };
+  const label = phase === "busy" ? "Сохраняем…" : phase === "done" ? "Сохранено" : phase === "fail" ? "Не сохранилось" : "Сохранить журнал";
+  return (
+    <button type="button" className={`feed-save feed-save--${phase}`} onClick={() => void save()} aria-busy={phase === "busy"} aria-live="polite"
+      data-tip={phase === "done" || phase === "fail" ? tip : "Сохранить весь журнал в текстовый файл"}>
+      <svg className="feed-save__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path className="feed-save__tray" d="M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2" />
+        <g className="feed-save__arrow"><path d="M12 4.5v10" /><path d="M8 11l4 4 4-4" /></g>
+        <circle className="feed-save__spin" cx="12" cy="12" r="6.5" pathLength="100" />
+        <path className="feed-save__check" d="M7.5 10.5l3.2 3.2 5.8-6.4" pathLength="100" />
+        <path className="feed-save__cross" d="M8.5 6.5l7 7M15.5 6.5l-7 7" pathLength="100" />
+      </svg>
+      <span>{label}</span>
+    </button>
+  );
+}
+
+export function Feed({ logs, limit = 80, empty = "Здесь появятся события", onSave }: { logs: FeedLine[]; limit?: number; empty?: string; onSave?: () => Promise<string> }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const shown = logs.slice(-limit);
   useEffect(() => { const el = box.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [shown.length, shown[shown.length - 1]?.at]);
   if (!shown.length) return <p className="feed feed--empty">{empty}</p>;
   const clock = (at: string) => { const t = Date.parse(at); return Number.isFinite(t) ? new Date(t).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""; };
+  const save = onSave && <div className="feed-bar"><FeedSave onSave={onSave} /></div>;
   return (
+    <div className="feed-wrap">
+    {save}
     <div className="feed" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }} tabIndex={0} aria-label="Журнал событий">
       {shown.map((l, i) => {
         const lvl = l.level.toUpperCase();
@@ -239,6 +279,7 @@ export function Feed({ logs, limit = 80, empty = "Здесь появятся с
           </div>
         );
       })}
+    </div>
     </div>
   );
 }

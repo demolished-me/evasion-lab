@@ -20,17 +20,26 @@ func TestVoiceTunerRotatesOnSilenceAndKeepsAnsweredRecipe(t *testing.T) {
 	if !changed || r.name != voiceRecipes[1].name {
 		t.Fatalf("after %d unanswered requests: recipe %q changed=%v", voiceTuneMisses, r.name, changed)
 	}
-	if !tuner.reply() || tuner.reply() {
-		t.Fatal("only the first reply on a recipe is reported")
-	}
+	tuner.reply()
 	for i := 0; i < voiceTuneMisses-1; i++ {
 		now = now.Add(time.Second)
 		if _, changed := tuner.request(now); changed {
 			t.Fatal("recipe changed before enough unanswered requests")
 		}
 	}
+	// Ответ на запрос способ ещё не закрепляет: закрепляет идущий звук.
+	if got := newVoiceTuner(path).recipe().name; got != voiceRecipes[0].name {
+		t.Fatalf("recipe persisted on a mere discovery reply: %q", got)
+	}
+	if tuner.flowAlive("no-such") || !tuner.flowAlive(voiceRecipes[1].name) || tuner.flowAlive(voiceRecipes[1].name) {
+		t.Fatal("only the first live flow on the current recipe is reported")
+	}
 	if got := newVoiceTuner(path).recipe().name; got != voiceRecipes[1].name {
 		t.Fatalf("next run starts with %q", got)
+	}
+	tuner.adopt("cover-stun")
+	if got := newVoiceTuner(path).recipe().name; got != "cover-stun" || tuner.recipe().name != "cover-stun" {
+		t.Fatalf("adopted recipe not kept: %q", got)
 	}
 }
 

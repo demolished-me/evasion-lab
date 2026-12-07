@@ -94,6 +94,9 @@ func startDiscordWatchProxy(parent context.Context, listen string, logger *slog.
 			(*report)(host)
 		}
 	}}
+	reconnectVoice := func() { server.Drop(isDiscordVoiceHost) }
+	voiceReconnect.Store(&reconnectVoice)
+	context.AfterFunc(ctx, func() { voiceReconnect.CompareAndSwap(&reconnectVoice, nil) })
 	picker.restore()
 	pickerDone := make(chan struct{})
 	go func() { picker.run(ctx); close(pickerDone) }()

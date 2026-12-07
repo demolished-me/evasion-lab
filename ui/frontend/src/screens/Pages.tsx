@@ -439,7 +439,7 @@ export function DiagnosticsScreen({ state }: { state: AppState | null }) {
           </div>
         )}
         {hello?.reasons && <Note>Причины пропусков: {hello.reasons}</Note>}
-        <Feed logs={logs} />
+        <Feed logs={logs} onSave={api.saveLogReport} />
       </Disclosure>
       <div className="grid2" aria-busy={busy === "services"}>
         {serviceNames.map(([id, name]) => {
