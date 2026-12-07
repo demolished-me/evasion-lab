@@ -91,6 +91,7 @@ func runCommand(ctx context.Context, args []string) error {
 		quicFlag        = fs.String("quic", "", "режим QUIC: block|desync|off (переопределяет конфиг)")
 		groupsFlag      = fs.String("groups", "", "ограничить радиус группами через запятую")
 		albionRouteFlag = fs.Bool("albion-route", true, "intercept: при запущенном Albion Online вести регионы, закрытые провайдером, через WARP")
+		voiceWARPFlag   = fs.Bool("discord-voice-warp", true, "intercept: без стороннего VPN вести UDP голоса Discord через WARP")
 		radiusFlag      = fs.String("radius", "", "режим радиуса: groups|all (переопределяет конфиг)")
 		stateDir        = fs.String("state-dir", defaultStateDir, "каталог состояния для команд status и portfolio")
 		replanEach      = fs.Duration("replan", time.Minute, "период пересчёта снимка контуром управления")
@@ -168,7 +169,7 @@ func runCommand(ctx context.Context, args []string) error {
 		cfg.BlockQUIC = m == config.QUICBlock
 	}
 
-	if *albionRouteFlag {
+	if *albionRouteFlag || *voiceWARPFlag {
 		addWARPRegistrationHost(cfg)
 	}
 	groupNames := parseGroups(*groupsFlag)
@@ -208,19 +209,20 @@ func runCommand(ctx context.Context, args []string) error {
 			return fmt.Errorf("неизвестный профиль YouTube %q", *ytProfile)
 		}
 		return runIntercept(interceptOptions{
-			ctx:            ctx,
-			cfg:            cfg,
-			domainSet:      domainSet,
-			groupNames:     groupNames,
-			logger:         logger,
-			jsonOut:        *jsonOut,
-			auto:           *autoPilot,
-			search:         *searchGen,
-			voice:          voice,
-			redirect:       *redirectF,
-			ytStartProfile: *ytProfile,
-			ipListPath:     *ipListFlag,
-			albionRoute:    *albionRouteFlag,
+			ctx:              ctx,
+			cfg:              cfg,
+			domainSet:        domainSet,
+			groupNames:       groupNames,
+			logger:           logger,
+			jsonOut:          *jsonOut,
+			auto:             *autoPilot,
+			search:           *searchGen,
+			voice:            voice,
+			redirect:         *redirectF,
+			ytStartProfile:   *ytProfile,
+			ipListPath:       *ipListFlag,
+			albionRoute:      *albionRouteFlag,
+			discordVoiceWARP: *voiceWARPFlag,
 		})
 	}
 

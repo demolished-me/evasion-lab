@@ -273,6 +273,7 @@ type interceptOptions struct {
 	redirect                   bool
 	ytStartProfile, ipListPath string
 	albionRoute                bool
+	discordVoiceWARP           bool
 }
 
 // runIntercept запускает системный перехват этапа 1 через WinDivert.
@@ -344,6 +345,13 @@ func runIntercept(opts interceptOptions) error {
 			defer dp.Close()
 			logger.Info("Discord идёт через локальный прокси под обход: соединения без ответа обрываются для повтора", "listen", discordListen)
 		}
+	}
+	// При стороннем VPN голос идёт через него; в режиме наблюдения трафик не
+	// меняется.
+	if opts.discordVoiceWARP && !route.Tunnel && !cfg.Observe {
+		voiceCtx, stopVoiceWARP := context.WithCancel(ctx)
+		wait := startDiscordVoiceWARP(voiceCtx, defaultStateDir, logger)
+		defer func() { stopVoiceWARP(); wait() }()
 	}
 	// Автопилот v2 — отдельный путь сборки: подбор идёт на выделенных
 	// соединениях песочницы (5.2), отбор ведёт контур управления.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -85,7 +86,7 @@ func runAlbionRoute(ctx context.Context, dir string, exes []string, logger *slog
 			continue
 		}
 		logger.Info("маршрут Albion: найден клиент", "exe", images[0])
-		err := albionRouteSession(ctx, dir, exes, images, logger)
+		err := warpUDPSession(ctx, albionWARPRoute(dir, exes, images), logger)
 		switch {
 		case err == nil:
 			registerWait = albionRegisterRetry
@@ -168,29 +169,63 @@ func albionProbe(ctx context.Context, tn albionTunnel) error {
 	return err
 }
 
-// albionRouteSession ведёт один запуск клиента: поднимает туннель и держит
+// warpUDPRoute описывает UDP-канал одного приложения через WARP: чьи потоки
+// и к каким адресам в него уходят. Остальной трафик машины канал не трогает.
+type warpUDPRoute struct {
+	label   string // начало строк журнала: «маршрут Albion»
+	ready   string // что пошло через туннель
+	moved   string // что переведено на новый туннель
+	options gamefilter.Options
+	running func() []string
+	open    func(context.Context, *slog.Logger) (*tunnel.Tunnel, error)
+	route   func(netip.Addr) bool
+	filter  string
+	// carried вызывается, когда потоки начали идти через туннель или туннель
+	// сменился: внешний адрес клиента стал другим.
+	carried func()
+}
+
+func albionWARPRoute(dir string, exes, images []string) warpUDPRoute {
+	return warpUDPRoute{
+		label:   "маршрут Albion",
+		ready:   "туннель готов, недоступные регионы идут через WARP",
+		moved:   "потоки игры переведены на новый туннель",
+		options: gamefilter.Options{Mode: "strong", Protocol: "udp", Executables: mergeImages(exes, albionDesyncTargets(images))},
+		running: func() []string { return albionRunning(exes) },
+		open: func(ctx context.Context, logger *slog.Logger) (*tunnel.Tunnel, error) {
+			return openAlbionWARP(ctx, dir, logger)
+		},
+		route:  albionTunneled,
+		filter: albionRouteFilter(),
+	}
+}
+
+// warpUDPSession ведёт один запуск клиента: поднимает туннель и держит
 // канал, пока клиент не закрыт. Если туннель перестал отвечать, новый
-// поднимается рядом, а потоки игры переводятся на него без закрытия.
-func albionRouteSession(ctx context.Context, dir string, exes, images []string, logger *slog.Logger) error {
-	targets := mergeImages(exes, albionDesyncTargets(images))
-	o := gamefilter.Options{Mode: "strong", Protocol: "udp", Executables: targets}
-	if err := o.Validate(); err != nil {
+// поднимается рядом, а потоки клиента переводятся на него без закрытия.
+func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) error {
+	targets := r.options.Executables
+	o := r.options
+	if err := o.Validate(); err != nil && !o.System {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	first, err := openAlbionWARP(ctx, dir, logger)
+	first, err := r.open(ctx, logger)
 	if err != nil {
 		return fmt.Errorf("WARP недоступен: %w", err)
 	}
 	link := newAlbionLink(first)
 	defer link.close()
-	bridge, err := gameproxy.Start(ctx, gameproxy.Options{UDP: true, Owner: gamefilter.NewOwners(o), Route: albionTunneled, ListenUDP: link.ListenUDP, Filter: albionRouteFilter()})
+	bridge, err := gameproxy.Start(ctx, gameproxy.Options{UDP: true, Owner: gamefilter.NewOwners(o), Route: r.route, ListenUDP: link.ListenUDP, Filter: r.filter})
 	if err != nil {
 		return err
 	}
 	defer bridge.Close()
-	logger.Info("маршрут Albion: туннель готов, недоступные регионы идут через WARP", "пир", first.Endpoint())
+	logger.Info(r.label+": "+r.ready, "пир", first.Endpoint())
+	if r.carried != nil {
+		r.carried()
+	}
 
 	type reopened struct {
 		tn  *tunnel.Tunnel
@@ -205,7 +240,7 @@ func albionRouteSession(ctx context.Context, dir string, exes, images []string, 
 		ch := make(chan reopened, 1)
 		reopening = ch
 		go func() {
-			tn, err := openAlbionWARP(ctx, dir, logger)
+			tn, err := r.open(ctx, logger)
 			ch <- reopened{tn, err}
 		}()
 	}
@@ -229,33 +264,36 @@ func albionRouteSession(ctx context.Context, dir string, exes, images []string, 
 			if err := bridge.Err(); err != nil {
 				return err
 			}
-			return errors.New("игровой сетевой контур остановился")
-		case r := <-reopening:
+			return errors.New("сетевой контур канала остановился")
+		case res := <-reopening:
 			reopening = nil
-			if r.err != nil {
+			if res.err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
-				logger.Warn("маршрут Albion: туннель не поднялся, повтор", "err", r.err)
+				logger.Warn(r.label+": туннель не поднялся, повтор", "err", res.err)
 				retryAt = time.Now().Add(albionRouteRetry)
 				continue
 			}
-			replayed := link.swap(r.tn)
+			replayed := link.swap(res.tn)
 			probed = time.Now()
-			logger.Info("маршрут Albion: потоки игры переведены на новый туннель", "пир", r.tn.Endpoint(), "без_связи_мс", time.Since(lostAt).Milliseconds(), "повторено_пакетов", replayed)
+			if r.carried != nil {
+				r.carried()
+			}
+			logger.Info(r.label+": "+r.moved, "пир", res.tn.Endpoint(), "без_связи_мс", time.Since(lostAt).Milliseconds(), "повторено_пакетов", replayed)
 		case <-tick.C:
-			running := albionRunning(exes)
+			running := r.running()
 			if len(running) > 0 {
 				seen = time.Now()
 			} else if time.Since(seen) >= albionRouteIdle {
-				logger.Info("маршрут Albion: клиент закрыт, туннель опущен")
+				logger.Info(r.label + ": клиент закрыт, туннель опущен")
 				return nil
 			}
 			known := func(image string) bool {
 				return slices.ContainsFunc(targets, func(t string) bool { return strings.EqualFold(t, image) })
 			}
 			if slices.ContainsFunc(running, func(image string) bool { return !known(image) }) {
-				logger.Info("маршрут Albion: найден клиент по новому пути, перезапуск канала")
+				logger.Info(r.label + ": найден клиент по новому пути, перезапуск канала")
 				return nil
 			}
 			if reopening != nil {
@@ -280,7 +318,7 @@ func albionRouteSession(ctx context.Context, dir string, exes, images []string, 
 				continue
 			}
 			lostAt = stalledAt
-			logger.Warn("маршрут Albion: туннель перестал отвечать, поднимаю новый", "err", err)
+			logger.Warn(r.label+": туннель перестал отвечать, поднимаю новый", "err", err)
 			reopen()
 		}
 	}
