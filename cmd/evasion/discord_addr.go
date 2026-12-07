@@ -33,6 +33,7 @@ const (
 	discordAddrMinGap     = 10 * time.Second
 	discordAddrParallel   = 12
 	discordAddrVerify     = 4 * time.Second
+	discordAddrRefusal    = 20 * time.Second
 	discordAddrBlockID    = "discord-addr"
 	// discordAddrKeep — сколько запомненный адрес годится для следующего запуска.
 	discordAddrKeep = 7 * 24 * time.Hour
@@ -90,11 +91,15 @@ type discordAddrPicker struct {
 	// restored — good взят из файла и ещё не закреплён в hosts.
 	restored bool
 	served   map[string]bool
-	wake     chan struct{}
+	// refused — когда адрес последний раз не отдал сертификат узла. Отказ
+	// помнится недолго: проверка могла сорваться сама, а не из-за адреса.
+	refused map[string]time.Time
+	warned  map[string]bool
+	wake    chan struct{}
 }
 
 func newDiscordAddrPicker(base netbind.DialContextFunc, logger *slog.Logger) *discordAddrPicker {
-	p := &discordAddrPicker{base: base, log: logger, served: make(map[string]bool), wake: make(chan struct{}, 1)}
+	p := &discordAddrPicker{base: base, log: logger, served: make(map[string]bool), refused: make(map[string]time.Time), warned: make(map[string]bool), wake: make(chan struct{}, 1)}
 	p.lookup = func(ctx context.Context, host string) ([]string, error) {
 		addrs, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
 		out := make([]string, 0, len(addrs))
@@ -258,15 +263,21 @@ func (p *discordAddrPicker) adopt(ctx context.Context, good []string, save bool)
 func (p *discordAddrPicker) servesCached(ctx context.Context, ip, host string) bool {
 	key := ip + "|" + strings.ToLower(host)
 	p.mu.Lock()
-	ok, known := p.served[key]
+	ok := p.served[key]
+	recent := time.Since(p.refused[key]) < discordAddrRefusal
 	p.mu.Unlock()
-	if known {
+	if ok || recent {
 		return ok
 	}
 	ok = p.serves(ctx, ip, host)
 	if ctx.Err() == nil {
 		p.mu.Lock()
-		p.served[key] = ok
+		if ok {
+			p.served[key] = true
+			delete(p.refused, key)
+		} else if len(p.refused) < 4096 {
+			p.refused[key] = time.Now()
+		}
 		p.mu.Unlock()
 	}
 	return ok
@@ -421,6 +432,17 @@ func (p *discordAddrPicker) dial(ctx context.Context, network, addr string) (net
 		}
 		if conn, err := p.base(ctx, "tcp4", net.JoinHostPort(ip, port)); err == nil {
 			return conn, nil
+		}
+	}
+	if len(good) != 0 && p.log != nil {
+		p.mu.Lock()
+		first := !p.warned[addr] && len(p.warned) < 256
+		if first {
+			p.warned[addr] = true
+		}
+		p.mu.Unlock()
+		if first {
+			p.log.Warn("подбор адреса Discord: рабочие адреса не подтвердили сертификат узла, соединение идёт напрямую", "узел", addr)
 		}
 	}
 	return p.base(ctx, network, addr)
