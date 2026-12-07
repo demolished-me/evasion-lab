@@ -206,21 +206,21 @@ func TestHasBlock(t *testing.T) {
 	}
 }
 
-// TestZapretBlockNotTouched: блок с другим префиксом (`zapretgui`) не считается
+// TestForeignBlockNotTouched: блок с другим префиксом (`othertool`) не считается
 // нашим и не трогается. Это граница с внешним инструментом.
-func TestZapretBlockNotTouched(t *testing.T) {
-	in := "# >>> zapretgui:hosts managed begin >>>\n" +
+func TestForeignBlockNotTouched(t *testing.T) {
+	in := "# >>> othertool:hosts managed begin >>>\n" +
 		"104.25.158.178 finland14021.discord.media\n" +
-		"# <<< zapretgui:hosts managed end <<<\n"
+		"# <<< othertool:hosts managed end <<<\n"
 	h := Parse([]byte(in))
-	// Удаление нашего ID не должно затронуть Zapret-блок.
+	// Удаление нашего ID не должно затронуть чужой блок.
 	h.Remove("hosts managed")
 	out := h.Render()
-	if !bytes.Contains(out, []byte("zapretgui:hosts managed begin")) {
-		t.Fatal("Zapret-блок не наш; трогать нельзя")
+	if !bytes.Contains(out, []byte("othertool:hosts managed begin")) {
+		t.Fatal("чужой блок не наш; трогать нельзя")
 	}
 	if !bytes.Contains(out, []byte("104.25.158.178 finland14021.discord.media")) {
-		t.Fatal("содержимое Zapret-блока не должно удаляться")
+		t.Fatal("содержимое чужого блока не должно удаляться")
 	}
 }
 

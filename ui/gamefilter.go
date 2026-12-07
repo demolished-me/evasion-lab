@@ -74,7 +74,6 @@ type GameAdaptiveState struct {
 type GameFilterView struct {
 	// Armed — фильтр включён «по требованию» и ждёт запуска выбранной игры.
 	Armed          bool               `json:"armed"`
-	Route          GameRouteView      `json:"route"`
 	Transport      GameTransportState `json:"transport"`
 	Processes      []GameProcessState `json:"processes"`
 	Adaptive       GameAdaptiveState  `json:"adaptive"`
@@ -168,9 +167,6 @@ func readGameRunArgs(args []string) (active []string, mode, protocol string) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch arg {
-		case "--game-vless-profile":
-			i++
-			continue
 		case "--game-mode", "--game-protocol":
 			if i+1 < len(args) {
 				if arg == "--game-mode" {
@@ -220,7 +216,6 @@ func (a *App) GetGameFilter() GameFilterView {
 		v.Error = err.Error()
 		return v
 	}
-	v.Route = gameRouteView(l.Base)
 	v.Armed = a.gameArmed.Load()
 	a.gameMu.Lock()
 	v.Settings, err = readGameSettings(l.Base)
@@ -340,9 +335,6 @@ func (a *App) startGameFilterLocked() error {
 		return err
 	}
 	gameStartArgs := gameArgs(settings)
-	if gameRouteView(l.Base).Configured {
-		gameStartArgs = append(gameStartArgs, "--game-vless-profile", filepath.Join(l.Base, gameRouteFile))
-	}
 	l = gameEngineLayout(l)
 	killStrayEngine(l.Engine)
 	if !a.engine.active() {

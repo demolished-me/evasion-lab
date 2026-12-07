@@ -6,15 +6,12 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -24,88 +21,12 @@ import (
 
 	"github.com/fitting-1c/evasion/internal/core"
 	"github.com/fitting-1c/evasion/internal/discordproxy"
-	"github.com/fitting-1c/evasion/internal/gameproxy"
 	"github.com/fitting-1c/evasion/internal/netbind"
 	"github.com/fitting-1c/evasion/internal/proxy"
 	"github.com/fitting-1c/evasion/internal/windivert"
-	xproxy "golang.org/x/net/proxy"
 )
 
 const defaultDiscordTunnelListen = "127.0.0.1:17657"
-
-type discordTunnel struct {
-	Listen string
-	worker *gameproxy.Worker
-	ln     net.Listener
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
-	once   sync.Once
-}
-
-func startDiscordTunnel(parent context.Context, profile, xray, listen string, logger *slog.Logger) (*discordTunnel, error) {
-	if profile == "" {
-		return nil, errors.New("не задан профиль маршрута Discord")
-	}
-	host, _, err := net.SplitHostPort(listen)
-	if err != nil {
-		return nil, errors.New("некорректный адрес локального прокси Discord")
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil || !ip.IsLoopback() {
-		return nil, errors.New("прокси Discord разрешён только на loopback")
-	}
-	if xray == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		xray = filepath.Join(filepath.Dir(exe), "xray.exe")
-	}
-	ctx, cancel := context.WithCancel(parent)
-	worker, err := gameproxy.StartWorker(ctx, profile, xray)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	dialer, err := xproxy.SOCKS5("tcp", worker.Endpoint, nil, xproxy.Direct)
-	if err != nil {
-		worker.Close()
-		cancel()
-		return nil, fmt.Errorf("не удалось настроить локальный канал Discord: %w", err)
-	}
-	contextDialer, ok := dialer.(xproxy.ContextDialer)
-	if !ok {
-		worker.Close()
-		cancel()
-		return nil, errors.New("локальный канал Discord не поддерживает контекст")
-	}
-	ln, err := net.Listen("tcp4", listen)
-	if err != nil {
-		worker.Close()
-		cancel()
-		return nil, fmt.Errorf("не удалось открыть локальный прокси Discord: %w", err)
-	}
-	t := &discordTunnel{Listen: ln.Addr().String(), worker: worker, ln: ln, cancel: cancel, done: make(chan struct{})}
-	server := &discordproxy.Server{Dial: contextDialer.DialContext, Logger: logger, StatsFile: discordProxyStatsPath}
-	go func() {
-		err := server.Serve(ctx, ln)
-		if ctx.Err() == nil {
-			t.err = err
-		}
-		close(t.done)
-	}()
-	go func() {
-		select {
-		case <-worker.Done():
-			logger.Error("резервный маршрут Discord остановился")
-			cancel()
-			_ = ln.Close()
-		case <-ctx.Done():
-		}
-	}()
-	return t, nil
-}
 
 // discordDirectProxy — loopback CONNECT-прокси Discord, чьи исходящие
 // соединения привязаны к физическому адаптеру. Поднимается, когда маршрут по
@@ -152,41 +73,21 @@ func startDiscordDirectProxy(parent context.Context, route netbind.Route, listen
 // Маршрут он не меняет: соединения идут обычным путём под десинк. Нужен он,
 // чтобы журнал показывал, на каком узле застрял клиент, и чтобы соединение без
 // ответа обрывалось сразу — клиент повторяет его уже со следующей стратегией.
-func startDiscordWatchProxy(parent context.Context, listen string, sites bool, logger *slog.Logger) (*discordDirectProxy, error) {
+func startDiscordWatchProxy(parent context.Context, listen string, logger *slog.Logger) (*discordDirectProxy, error) {
 	ln, err := net.Listen("tcp4", listen)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось открыть локальный прокси Discord: %w", err)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	p := &discordDirectProxy{Listen: ln.Addr().String(), cancel: cancel, done: make(chan struct{})}
-	dial := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
-	// Узел Discord, который не открывается напрямую ни на одной стратегии,
-	// уходит в туннель WARP; сторонние узлы остаются на прямом пути.
-	reserve := newWARPRoute(defaultStateDir, dial, logger)
-	go reserve.Prewarm(ctx)
-	// Через тот же прокси и тот же туннель идут сайты, которые браузер
-	// приводит сюда по PAC: их соединения замерзали на прямом пути.
-	var siteList *siteReserve
-	passthrough := discordproxy.DialContextFunc(dial)
-	if sites {
-		siteList = newSiteReserve(ctx, reserve, windowsPACSettings{}, p.Listen, logger)
-		passthrough = reserve.Dial
-	}
-	server := &discordproxy.Server{Dial: reserve.Dial, Passthrough: passthrough, NoReply: discordNoReply, Logger: logger, StatsFile: discordProxyStatsPath, OnStall: func(host string) {
+	dial := discordproxy.DialContextFunc((&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext)
+	server := &discordproxy.Server{Dial: dial, Passthrough: dial, NoReply: discordNoReply, Logger: logger, StatsFile: discordProxyStatsPath, OnStall: func(host string) {
 		if report := discordStallReport.Load(); report != nil {
 			(*report)(host)
 		}
-		reserve.Stall(ctx, host)
 	}}
-	if siteList != nil {
-		server.PAC = siteList.PAC
-	}
 	go func() {
 		_ = server.Serve(ctx, ln)
-		if siteList != nil {
-			siteList.Close()
-		}
-		reserve.Close()
 		close(p.done)
 	}()
 	return p, nil
@@ -624,46 +525,4 @@ func discordSelfCheck(ctx context.Context, dial netbind.DialContextFunc, host st
 		return fmt.Sprintf("%s; WebSocket ОТКАЗ: HTTP %d", result, response.StatusCode)
 	}
 	return result + "; WebSocket ok"
-}
-
-func (t *discordTunnel) Close() {
-	t.once.Do(func() {
-		t.cancel()
-		_ = t.ln.Close()
-		t.worker.Close()
-		<-t.done
-	})
-}
-
-func discordProxyCommand(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("discord-proxy", flag.ContinueOnError)
-	profile := fs.String("profile", "", "зашифрованный профиль VLESS")
-	xray := fs.String("xray", "", "путь к xray.exe")
-	listen := fs.String("listen", "127.0.0.1:0", "адрес loopback HTTP CONNECT-прокси")
-	jsonOut := fs.Bool("json", false, "машинно-читаемый вывод")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	logger := newLogger(os.Stderr, *jsonOut)
-	t, err := startDiscordTunnel(ctx, *profile, *xray, *listen, logger)
-	if err != nil {
-		return err
-	}
-	defer t.Close()
-	if *jsonOut {
-		if err = json.NewEncoder(os.Stdout).Encode(map[string]string{"listen": t.Listen}); err != nil {
-			return err
-		}
-	} else {
-		fmt.Fprintln(os.Stdout, t.Listen)
-	}
-	select {
-	case <-ctx.Done():
-		return nil
-	case <-t.done:
-		if t.err != nil {
-			return t.err
-		}
-		return errors.New("резервный маршрут Discord остановился")
-	}
 }

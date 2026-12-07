@@ -709,8 +709,8 @@ func TestYouTubeFallbackRequiresConfirmedFailures(t *testing.T) {
 	}
 	a.lastScan = time.Now()
 	a.round(t.Context())
-	if !a.fallback || len(routes) != 1 || !routes[0] || a.state.Route != "vless" {
-		t.Fatal("confirmed failure did not enable VLESS", a.state, routes)
+	if !a.fallback || len(routes) != 1 || !routes[0] || a.state.Route != "vpn" {
+		t.Fatal("confirmed failure did not enable the VPN path", a.state, routes)
 	}
 }
 
@@ -806,29 +806,5 @@ func TestYouTubeFlakyProfileIsReplacedByLiveRetransmits(t *testing.T) {
 	a.round(context.Background())
 	if a.p.current() != before {
 		t.Fatal("profile changed on too little traffic")
-	}
-}
-
-// Ни один профиль не прошёл — YouTube уходит в WARP, и перебор не крутится
-// заново до перепроверки прямого пути.
-func TestYouTubeExhaustedScanMovesToWARP(t *testing.T) {
-	a, _ := recoveryFixture(t)
-	var calls atomic.Int32
-	a.measure = func(context.Context, string, bool) []youtubeCheck {
-		calls.Add(1)
-		return goodYouTubeChecks(false)
-	}
-	moved := 0
-	a.onExhausted = func() { moved++ }
-	for range 3 {
-		a.round(context.Background())
-	}
-	if moved != 1 || a.state.Phase != "warp" {
-		t.Fatalf("moved=%d phase=%s", moved, a.state.Phase)
-	}
-	before := calls.Load()
-	a.round(context.Background())
-	if moved != 1 || calls.Load() > before+2 {
-		t.Fatalf("scan repeated while YouTube is in WARP: moved=%d probes=%d", moved, calls.Load()-before)
 	}
 }

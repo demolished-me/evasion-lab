@@ -66,7 +66,7 @@ func albionWARPProfiles(dir string) []tunnel.Obfuscation {
 func openAlbionWARP(ctx context.Context, dir string, logger *slog.Logger) (*tunnel.Tunnel, error) {
 	lastErr := errors.New("туннель WARP не поднялся")
 	for _, obfs := range albionWARPProfiles(dir) {
-		tn, err := openWARPTunnelFile(ctx, dir, albionWARPStateFile, warpPortWait, warpReserveBatch, obfs, false, false, true, nil, logger)
+		tn, err := openWARPTunnelFile(ctx, dir, albionWARPStateFile, warpPortWait, warpReserveBatch, obfs, true, logger)
 		if err == nil {
 			_ = os.WriteFile(filepath.Join(dir, albionWARPProfileFile), []byte(obfuscationLabel(obfs)), 0o600)
 			return tn, nil

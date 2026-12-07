@@ -195,7 +195,7 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
   );
 }
 
-/* Свои IP и подсети: обход по адресу назначения, как ipset в zapret. */
+/* Свои IP и подсети: обход по адресу назначения. */
 function CustomIPEditor({ running, initial, onClose }: { running: boolean; initial: CustomIPs | null; onClose: (saved?: CustomIPs) => void }) {
   const [text, setText] = useState(initial?.text ?? "");
   const [busy, setBusy] = useState(false);
@@ -240,7 +240,6 @@ export function GamesScreen({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const view = poll.value;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [route, setRoute] = useState("");
   const settings: GameFilterSettings = { ...gameDefaults, ...(view?.settings ?? {}) };
   if (settings.mode === "off") settings.mode = "auto";
   const active = Boolean(view?.engineRunning && view.activeMode !== "off");
@@ -310,14 +309,6 @@ export function GamesScreen({ onNavigate }: { onNavigate: (p: Page) => void }) {
         <Note>{view?.stats.tunnel ? "Через сервер идут только выбранные игры" : "Без VPN и смены IP. Проверьте вход в самой игре."}</Note>
       </Glass>
 
-      <Disclosure icon="route" title="Запасное подключение" note={view?.route?.configured ? `Серверов: ${view.route.nodes}` : "Если обычный обход не помогает"}>
-        <Note>Добавьте подписку VLESS/Reality. Через неё пойдут только выбранные игры и лаунчеры. Профиль хранится на этом компьютере.</Note>
-        {view?.route?.configured && <Row title="Автовыбор сервера" note={`Серверов: ${view.route.nodes}`}><Button kind="ghost" disabled={busy} onClick={() => void act(async () => { await api.removeGameRoute(); if (on) await api.applyGameFilter(loadOptions()); })}>Удалить</Button></Row>}
-        <div className="inline">
-          <input className="field field--wide" type="password" autoComplete="off" spellCheck={false} aria-label="Подписка, VLESS или JSON" placeholder="Подписка, VLESS или JSON из Happ" value={route} disabled={busy} onChange={(e) => setRoute(e.target.value)} />
-          <Button disabled={busy || !route.trim()} onClick={() => void act(async () => { await api.importGameRoute(route); setRoute(""); if (on) await api.applyGameFilter(loadOptions()); })}>{view?.route?.configured ? "Заменить" : "Добавить"}</Button>
-        </div>
-      </Disclosure>
     </div>
   );
 }
@@ -494,7 +485,7 @@ export function DiagnosticsScreen({ state }: { state: AppState | null }) {
 
 /* ═════════════ Настройки ═════════════ */
 const ytProfiles: Record<string, string> = { current: "Базовый способ", "media-sld": "Защита видеоподключений", "split-sld": "Разделение домена", "fake-sld": "Защита домена", split: "Разделение соединения", "split-forward": "Совместимый способ", overlap: "Альтернативный способ", "fake-forward": "Совместимая защита", "fake-split": "Дополнительная защита", "fake-overlap": "Альтернативная защита" };
-const ytPhases: Record<string, string> = { waiting: "Готовимся к проверке", awaiting_media: "Откройте видео для проверки", stopped: "Включите обход", disabled: "YouTube исключён из обхода", checking: "Проверяем соединение", healthy: "Проверенные адреса доступны", degraded: "Перепроверяем сбой", recovering: "Подбираем подключение", recovered: "Подключение восстановлено", network_down: "Проверьте интернет", dns_error: "Адрес не найден — проверим снова", unavailable: "Нет подключения — попробуем снова", warp: "Резервное подключение" };
+const ytPhases: Record<string, string> = { waiting: "Готовимся к проверке", awaiting_media: "Откройте видео для проверки", stopped: "Включите обход", disabled: "YouTube исключён из обхода", checking: "Проверяем соединение", healthy: "Проверенные адреса доступны", degraded: "Перепроверяем сбой", recovering: "Подбираем подключение", recovered: "Подключение восстановлено", network_down: "Проверьте интернет", dns_error: "Адрес не найден — проверим снова", unavailable: "Нет подключения — попробуем снова" };
 const ytTargets: Record<string, string> = { site: "Сайт", image: "Превью", media_transport: "Видео" };
 const ytStages: Record<string, string> = { dns: "ошибка DNS", tcp: "нет соединения", tls: "не отвечает HTTPS", http: "нет ответа" };
 const ytDNS: Record<string, string> = { not_found: "адрес не найден", timeout: "DNS не ответил", error: "ошибка DNS" };
@@ -558,7 +549,7 @@ export function SettingsScreen({ motion, startup, onMotion, onStartup, baseDir, 
   const change = async (fn: () => Promise<void>) => { setBusy(true); setError(""); try { await fn(); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
   const health = tuning.value?.health;
   const phase = health?.phase ?? "waiting";
-  const tone: Tone = phase === "healthy" || phase === "recovered" || phase === "warp" ? "success" : phase === "unavailable" || phase === "network_down" || phase === "dns_error" || phase === "degraded" ? "warning" : "neutral";
+  const tone: Tone = phase === "healthy" || phase === "recovered" ? "success" : phase === "unavailable" || phase === "network_down" || phase === "dns_error" || phase === "degraded" ? "warning" : "neutral";
   const themes: { id: Theme; label: string }[] = [{ id: "black", label: "Тёмная" }, { id: "light", label: "Светлая" }];
   return (
     <div className="page-body settings">

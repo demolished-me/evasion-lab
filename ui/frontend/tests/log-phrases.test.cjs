@@ -4,7 +4,6 @@ const line=(msg,attrs="")=>({msg,attrs});
 test("a strategy pick names the service, not the engine group",()=>assert.equal(plain(line("стратегия по группе","группа=discord_cdn стратегия=a1b2")),"Обход для Discord подобран"));
 test("an unknown group is left out",()=>assert.equal(plain(line("стратегия по группе","группа=cloudflare стратегия=a1b2")),"Обход подобран"));
 test("a rotation without a group still reads whole",()=>assert.equal(plain(line("стратегия по группе (ротация)")),"Меняем обход"));
-test("a fallback route keeps the service name",()=>assert.equal(plain(line("резервный маршрут Telegram недоступен; прямые WS-каналы продолжают работать")),"Запасной путь Telegram недоступен"));
 test("the hosts warning appears in the session feed without technical details",()=>{const warning="Файл hosts закрыт для записи, обход работает без запасных адресов";assert.deepEqual([...phrases([line(warning,"ошибка=Access is denied.")],1)],[warning]);});
 test("technical lines stay out of the showcase",()=>{for(const msg of ["суммы IPv6-пакета неверны","wg","QUIC: сводка","десинк голоса: не удалось отправить пакет","побочный вред изменён","evasion run: exit status 1"])assert.equal(plain(line(msg,"ошибка=x")),"");});
 test("sentences written for people pass through",()=>{assert.equal(plain(line("Есть обмен с Telegram")),"Есть обмен с Telegram");assert.equal(plain(line("Запуск: распаковка 12 мс, движок 340 мс")),"");});

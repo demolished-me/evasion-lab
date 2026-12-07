@@ -263,18 +263,16 @@ func buildInterceptProvider(cfg *config.Config, radius *config.DomainSet, groupN
 }
 
 type interceptOptions struct {
-	ctx                                         context.Context
-	cfg                                         *config.Config
-	domainSet                                   *config.DomainSet
-	groupNames                                  []string
-	logger                                      *slog.Logger
-	jsonOut, auto, search                       bool
-	voice                                       voiceMode
-	redirect                                    bool
-	ytStartProfile, discordProfile              string
-	youtubeProfile, telegramProfile, ipListPath string
-	siteReserve                                 bool
-	albionRoute                                 bool
+	ctx                        context.Context
+	cfg                        *config.Config
+	domainSet                  *config.DomainSet
+	groupNames                 []string
+	logger                     *slog.Logger
+	jsonOut, auto, search      bool
+	voice                      voiceMode
+	redirect                   bool
+	ytStartProfile, ipListPath string
+	albionRoute                bool
 }
 
 // runIntercept запускает системный перехват этапа 1 через WinDivert.
@@ -291,8 +289,7 @@ type interceptOptions struct {
 func runIntercept(opts interceptOptions) error {
 	ctx, cfg, domainSet, groupNames, logger := opts.ctx, opts.cfg, opts.domainSet, opts.groupNames, opts.logger
 	jsonOut, auto, search, voice, redirect := opts.jsonOut, opts.auto, opts.search, opts.voice, opts.redirect
-	ytStartProfile, discordProfile := opts.ytStartProfile, opts.discordProfile
-	youtubeProfile, telegramProfile, ipListPath := opts.youtubeProfile, opts.telegramProfile, opts.ipListPath
+	ytStartProfile, ipListPath := opts.ytStartProfile, opts.ipListPath
 	if !auto {
 		domainSet, _ = prepareYouTubeAuto(cfg, domainSet, groupNames)
 	}
@@ -322,16 +319,6 @@ func runIntercept(opts interceptOptions) error {
 	}
 
 	discordListen := ""
-	if discordProfile != "" {
-		dt, err := startDiscordTunnel(ctx, discordProfile, "", defaultDiscordTunnelListen, logger)
-		if err != nil {
-			logger.Error("резервный маршрут Discord недоступен; основной обход продолжает работать", "err", err)
-		} else {
-			discordListen = dt.Listen
-			defer dt.Close()
-			logger.Info("резервный маршрут Discord готов", "listen", discordListen)
-		}
-	}
 	discordForce := false
 	route := detectBypassRoute(logger)
 	if clearStaleSitePAC(windowsPACSettings{}, defaultDiscordTunnelListen) {
@@ -349,7 +336,7 @@ func runIntercept(opts interceptOptions) error {
 		}
 	}
 	if !route.Tunnel && discordListen == "" {
-		dp, err := startDiscordWatchProxy(ctx, defaultDiscordTunnelListen, opts.siteReserve, logger)
+		dp, err := startDiscordWatchProxy(ctx, defaultDiscordTunnelListen, logger)
 		if err != nil {
 			logger.Warn("локальный прокси Discord не поднят, клиент идёт без него", "err", err)
 		} else {
@@ -358,16 +345,6 @@ func runIntercept(opts interceptOptions) error {
 			logger.Info("Discord идёт через локальный прокси под обход: соединения без ответа обрываются для повтора", "listen", discordListen)
 		}
 	}
-	if telegramProfile != "" {
-		tt, err := startTelegramTunnel(ctx, telegramProfile, "", defaultTelegramTunnelListen)
-		if err != nil {
-			logger.Error("резервный маршрут Telegram недоступен; прямые WS-каналы продолжают работать", "err", err)
-		} else {
-			defer tt.Close()
-			logger.Info("резервный маршрут Telegram готов", "listen", tt.Listen)
-		}
-	}
-
 	// Автопилот v2 — отдельный путь сборки: подбор идёт на выделенных
 	// соединениях песочницы (5.2), отбор ведёт контур управления.
 	// Режим сканера голоса (voice.probe) тоже идёт через автопилот: Discord
@@ -403,12 +380,6 @@ func runIntercept(opts interceptOptions) error {
 		rotationProvider = &multi
 		rotationProvider.SetOnExhausted(func(group string) {
 			logger.Warn("все стратегии группы сорвались", "группа", group)
-			// Сервис не пробивается ни одним способом — вероятно, заблокированы
-			// сами адреса. Его домены уходят в туннель WARP через сценарий прокси.
-			// Discord и YouTube ведут свои резервы.
-			if !strings.HasPrefix(group, "discord") && group != "video" {
-				go forceSites(cfg.Groups[group], "ни один способ обхода не сработал")
-			}
 		})
 		rotationProvider.SetOnAdvance(func(group, sni string, from, to core.StrategyID) {
 			logger.Info("ротация: смена стратегии после срыва", "группа", group, "sni", sni, "было", from, "стало", to)
@@ -566,7 +537,6 @@ func runIntercept(opts interceptOptions) error {
 			if desynced {
 				diag.stall(sni)
 			}
-			reportSiteStall(sni, desynced)
 		},
 		// Трекер SNI, хук QUIC-only и детектор дёрганья голоса — все слушают
 		// один поток ClientHello.
@@ -608,35 +578,7 @@ func runIntercept(opts interceptOptions) error {
 		dnsFix := &youtubeDNSFix{ctx: ctx, logger: logger}
 		defer dnsFix.close()
 		monitor.onDNSBlocked = dnsFix.enable
-		monitor.onExhausted = func() {
-			go forceSites(youtubetune.Domains, "ни один способ обхода YouTube не сработал")
-		}
-		if youtubeProfile != "" {
-			yt, err := startYouTubeTunnel(ctx, youtubeProfile, "", defaultYouTubeTunnelListen, defaultStateDir, true, false, logger)
-			if err != nil {
-				logger.Error("автоматический VLESS-резерв YouTube недоступен; прямой обход продолжает работать", "err", err)
-			} else {
-				youtubeListen = yt.Listen
-				monitor.tunnelMeasure = func(ctx context.Context, short bool) []youtubeCheck {
-					checks := yt.Measure(ctx, short)
-					if !youtubeHealthy(checks) {
-						logger.Warn("YouTube: VLESS-резерв не прошёл проверку сайта, превью и видеосети; переключение отменено", "checks", checks)
-					}
-					return checks
-				}
-				monitor.route = func(enabled bool) {
-					yt.Router.SetTunnel(enabled)
-					if enabled {
-						logger.Warn("YouTube: прямой обход нестабилен, новые соединения идут через VLESS")
-					} else {
-						logger.Info("YouTube: прямой обход восстановлен, VLESS-резерв отключён")
-					}
-				}
-				defer yt.Close()
-				logger.Info("автоматический VLESS-резерв YouTube готов", "listen", youtubeListen)
-			}
-		}
-		if youtubeProfile == "" && route.Tunnel {
+		if route.Tunnel {
 			// Сторонний VPN: проверки и сам YouTube идут мимо туннеля, под
 			// обход; VPN остаётся запасным путём.
 			youtube.dial = netbind.Dialer(route.Physical.Index)
@@ -1026,7 +968,6 @@ func runInterceptAuto(ctx context.Context, cfg *config.Config, domainSet *config
 		Exec:                  packetexec.New(),
 		Parse:                 intercept.TLSHelloParser,
 		Logger:                logger,
-		OnStall:               reportSiteStall,
 		OnClientHello:         composeHooks(sniTrack.Observe, quicClientHelloHook(quicTracker)),
 		// Пассивный сигнал срыва (5.10): повтор ClientHello на живом трафике —
 		// бесплатный признак, что стратегия на этой цели загибается. Вешается

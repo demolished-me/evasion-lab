@@ -2,7 +2,7 @@
 // Экраны зовут эти функции, а не демо-данные. Биндинги генерирует Wails при
 // сборке (wails build / wails generate module) — файлы лежат в .gitignore.
 import {
-  ImportGameRoute, RemoveGameRoute, StopGameFilter, GetGameFilter, SetGameFilter, ApplyGameFilter, SelectGameExecutable,
+  StopGameFilter, GetGameFilter, SetGameFilter, ApplyGameFilter, SelectGameExecutable,
   GetNetworkTuning, SetNetworkTuningSettings, RunYouTubeTuning, CancelYouTubeTuning,
 	ExitApplication,
 	SetTrayPreferences,
@@ -179,8 +179,7 @@ export type PortfolioView = { found: boolean; updatedAt: string; holdings: Portf
 export type NetworkTuningView = { health?: { running: boolean; fresh: boolean; phase: string; profile: string; checkedAt: string; switches: number; rollbacks: number; failures: number; mediaObserved: boolean; checks: { target: string; stage: string; ok: boolean; code: number; ms: number; dns?: string }[] }; youtube: boolean; telegram: boolean; busy: boolean; phase: string; profile: string; quic: string; checkedAt: string; error: string };
 
 export type GameFilterSettings = { adaptive: boolean; mode: string; protocol: string; executables: string[]; onDemand: boolean };
-export type GameRouteView = { configured: boolean; nodes: number };
-export type GameFilterView = { armed?: boolean; route?: GameRouteView; transport?: { stage: string; connecting: number; tlsWaiting: number; responding: number; noTCPReply: number; noTLSReply: number; tlsClosed: number; tcpClosed: number }; processes?: {family: string; launchers: number; clients: number; helpers: number}[]; adaptive: { stage?: string; watching: number; helping: number; responsive: number }; settings: GameFilterSettings; activeMode: string; activeProtocol: string; pending: boolean; engineRunning: boolean; fresh: boolean; targets: string[]; stats: { tunnel?: boolean; tunnelReceived?: number; tunnelSent?: number; connections: number; udp: number; tcp: number; decoys: number; errors: number; limited: number; tlsApplied?: number; tlsFailed?: number; preparedTLSIPs?: number }; error: string };
+export type GameFilterView = { armed?: boolean; transport?: { stage: string; connecting: number; tlsWaiting: number; responding: number; noTCPReply: number; noTLSReply: number; tlsClosed: number; tcpClosed: number }; processes?: {family: string; launchers: number; clients: number; helpers: number}[]; adaptive: { stage?: string; watching: number; helping: number; responsive: number }; settings: GameFilterSettings; activeMode: string; activeProtocol: string; pending: boolean; engineRunning: boolean; fresh: boolean; targets: string[]; stats: { tunnel?: boolean; tunnelReceived?: number; tunnelSent?: number; connections: number; udp: number; tcp: number; decoys: number; errors: number; limited: number; tlsApplied?: number; tlsFailed?: number; preparedTLSIPs?: number }; error: string };
 
 // Go отдаёт пустые срезы как null — приводим к массивам, чтобы UI не падал.
 const arr = <T,>(v: T[] | null | undefined): T[] => (Array.isArray(v) ? v : []);
@@ -222,8 +221,6 @@ const normYM = (v: YandexMusicView): YandexMusicView => {
 };
 
 export const api = {
- importGameRoute: (input: string): Promise<GameRouteView> => ImportGameRoute(input),
- removeGameRoute: (): Promise<void> => RemoveGameRoute(),
  stopGameFilter: (): Promise<void> => StopGameFilter(),
  getGameFilter: (): Promise<GameFilterView> => GetGameFilter().then((v) => normGame(v as GameFilterView)),
  setGameFilter: (settings: GameFilterSettings): Promise<void> => SetGameFilter(settings),

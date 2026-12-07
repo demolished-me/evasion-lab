@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -214,13 +213,6 @@ func (m *engineManager) start(l layout, opts StartOptions, gameFlags ...string) 
 		// провайдеров ложные ClientHello гасят соединение, а чистый разрез
 		// проходит (видеосерверы на нём работали, сайт и превью на fake — нет).
 		args = append(args, "--youtube-profile", "split-sld")
-	}
-	if gameRouteView(l.Base).Configured {
-		args = append(args,
-			"--discord-tunnel-profile", filepath.Join(l.Base, gameRouteFile),
-			"--youtube-tunnel-profile", filepath.Join(l.Base, gameRouteFile),
-			"--telegram-tunnel-profile", filepath.Join(l.Base, gameRouteFile),
-		)
 	}
 	args = append(args, customIPArgs(l.Base)...)
 	if len(gameFlags) > 0 {
