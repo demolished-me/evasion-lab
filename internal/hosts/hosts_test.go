@@ -332,3 +332,21 @@ func TestParseKeepsRealWorldHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyFirstOverridesLaterEntryAndIsIdempotent(t *testing.T) {
+	h := Parse([]byte("1.1.1.1 a.example\n"))
+	b := ManagedBlock{ID: "top", Entries: []Entry{{IP: "2.2.2.2", Host: "a.example"}}}
+	if changed, err := h.ApplyFirst(b); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	out := string(h.Render())
+	if strings.Index(out, "2.2.2.2") > strings.Index(out, "1.1.1.1") {
+		t.Fatalf("block is not first:\n%s", out)
+	}
+	if changed, _ := h.ApplyFirst(b); changed {
+		t.Fatal("second apply rewrote the file")
+	}
+	if !h.Remove("top") || strings.Contains(string(h.Render()), "2.2.2.2") {
+		t.Fatal("block not removed")
+	}
+}

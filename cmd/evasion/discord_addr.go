@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/fitting-1c/evasion/internal/hosts"
 	"github.com/fitting-1c/evasion/internal/netbind"
 )
 
@@ -23,13 +27,25 @@ import (
 // на адрес, с которого загрузка дошла целиком. Всё происходит на этом
 // компьютере: внешний сервер не нужен.
 const (
-	discordAddrStartDelay = 4 * time.Second
+	discordAddrStartDelay = time.Second
 	discordAddrRescan     = 10 * time.Minute
-	discordAddrRetry      = 90 * time.Second
-	discordAddrMinGap     = 30 * time.Second
-	discordAddrParallel   = 4
+	discordAddrRetry      = 45 * time.Second
+	discordAddrMinGap     = 10 * time.Second
+	discordAddrParallel   = 12
 	discordAddrVerify     = 4 * time.Second
+	discordAddrBlockID    = "discord-addr"
+	// discordAddrKeep — сколько запомненный адрес годится для следующего запуска.
+	discordAddrKeep = 7 * 24 * time.Hour
 )
+
+// discordAddrPath — адреса, с которых загрузка дошла в прошлый раз: следующий
+// запуск ведёт клиента на них сразу, не дожидаясь новой проверки.
+var discordAddrPath = filepath.Join(defaultStateDir, "discord-addr.json")
+
+type discordAddrSaved struct {
+	Addrs []string  `json:"addrs"`
+	At    time.Time `json:"at"`
+}
 
 // discordAddrOwnHosts — узлы Discord за Cloudflare: их адреса проверяются
 // первыми и только их соединения переводятся на подобранный адрес.
@@ -47,6 +63,16 @@ type discordAddrPicker struct {
 	probe func(ctx context.Context, ip string) (string, bool)
 	// serves проверяет, что адрес отдаёт верный сертификат узла.
 	serves func(ctx context.Context, ip, host string) bool
+
+	// onPick вызывается, когда набор рабочих адресов сменился: зависшие
+	// соединения клиента пора оборвать, чтобы он переподключился.
+	onPick func()
+	// pin закрепляет узлы за адресом в hosts (nil — не закреплять), чтобы на
+	// рабочий адрес шли и программы мимо локального прокси; unpin снимает.
+	pin   func(entries []hosts.Entry) error
+	unpin func()
+	// path — файл запомненных адресов; пустая строка — не запоминать.
+	path string
 
 	mu     sync.Mutex
 	good   []string
@@ -123,7 +149,8 @@ func (p *discordAddrPicker) candidates(ctx context.Context) (own, pool []string)
 }
 
 // test проверяет адреса параллельно и возвращает прошедшие в исходном порядке.
-func (p *discordAddrPicker) test(ctx context.Context, ips []string) (good []string, report []string) {
+func (p *discordAddrPicker) test(ctx context.Context, ips []string, first func(ip string)) (good []string, report []string) {
+	var once sync.Once
 	results := make([]bool, len(ips))
 	notes := make([]string, len(ips))
 	slots := make(chan struct{}, discordAddrParallel)
@@ -139,6 +166,9 @@ func (p *discordAddrPicker) test(ctx context.Context, ips []string) (good []stri
 				return
 			}
 			notes[i], results[i] = p.probe(ctx, ip)
+			if results[i] && first != nil {
+				once.Do(func() { first(ip) })
+			}
 		}()
 	}
 	wg.Wait()
@@ -153,19 +183,9 @@ func (p *discordAddrPicker) test(ctx context.Context, ips []string) (good []stri
 	return good, report
 }
 
-func (p *discordAddrPicker) scan(ctx context.Context) bool {
-	own, pool := p.candidates(ctx)
-	good, report := p.test(ctx, own)
-	source := "собственные адреса Discord"
-	if len(good) == 0 && ctx.Err() == nil {
-		var poolReport []string
-		good, poolReport = p.test(ctx, pool)
-		report = append(report, poolReport...)
-		source = "другие адреса той же сети"
-	}
-	if ctx.Err() != nil {
-		return false
-	}
+// adopt делает набор адресов действующим: клиент идёт на них через прокси,
+// узлы закрепляются в hosts, зависшие соединения обрываются.
+func (p *discordAddrPicker) adopt(ctx context.Context, good []string, save bool) bool {
 	p.mu.Lock()
 	changed := strings.Join(p.good, ",") != strings.Join(good, ",")
 	p.good = good
@@ -173,6 +193,106 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
 		p.served = make(map[string]bool)
 	}
 	p.mu.Unlock()
+	if !changed {
+		return false
+	}
+	if p.pin != nil {
+		var entries []hosts.Entry
+		for _, host := range discordAddrOwnHosts {
+			for _, ip := range good {
+				if p.servesCached(ctx, ip, host) {
+					entries = append(entries, hosts.Entry{IP: ip, Host: host})
+					break
+				}
+			}
+		}
+		if len(entries) == 0 {
+			p.unpin()
+		} else if err := p.pin(entries); err != nil && p.log != nil {
+			p.log.Warn("подбор адреса Discord: hosts закрыт для записи, адрес действует только для клиента Discord", "err", err)
+		}
+	}
+	if save && p.path != "" && len(good) > 0 {
+		if data, err := json.Marshal(discordAddrSaved{Addrs: good, At: time.Now().UTC()}); err == nil {
+			_ = os.WriteFile(p.path, data, 0o644)
+		}
+	}
+	if p.onPick != nil {
+		p.onPick()
+	}
+	return true
+}
+
+func (p *discordAddrPicker) servesCached(ctx context.Context, ip, host string) bool {
+	key := ip + "|" + strings.ToLower(host)
+	p.mu.Lock()
+	ok, known := p.served[key]
+	p.mu.Unlock()
+	if known {
+		return ok
+	}
+	ok = p.serves(ctx, ip, host)
+	if ctx.Err() == nil {
+		p.mu.Lock()
+		p.served[key] = ok
+		p.mu.Unlock()
+	}
+	return ok
+}
+
+// restore берёт адреса прошлого запуска, пока новая проверка ещё идёт.
+func (p *discordAddrPicker) restore(ctx context.Context) {
+	if p.path == "" {
+		return
+	}
+	data, err := os.ReadFile(p.path)
+	if err != nil {
+		return
+	}
+	var saved discordAddrSaved
+	if json.Unmarshal(data, &saved) != nil || len(saved.Addrs) == 0 || time.Since(saved.At) > discordAddrKeep {
+		return
+	}
+	for _, ip := range saved.Addrs {
+		if addr := net.ParseIP(ip); addr == nil || addr.To4() == nil {
+			return
+		}
+	}
+	if p.adopt(ctx, saved.Addrs, false) && p.log != nil {
+		p.log.Info("подбор адреса Discord: взяты адреса прошлого запуска, проверка идёт", "адреса", strings.Join(saved.Addrs, ", "))
+	}
+}
+
+func (p *discordAddrPicker) scan(ctx context.Context) bool {
+	own, pool := p.candidates(ctx)
+	p.mu.Lock()
+	had := len(p.good) > 0
+	p.mu.Unlock()
+	// Первый же прошедший адрес идёт в дело сразу: замороженные соседи
+	// отвечают только по таймауту, ждать их клиенту незачем.
+	early := func(ip string) {
+		if !had {
+			p.adopt(ctx, []string{ip}, true)
+			if p.log != nil {
+				p.log.Info("подбор адреса Discord: найден рабочий адрес, клиент переведён на него", "адрес", ip)
+			}
+		}
+	}
+	good, report := p.test(ctx, own, early)
+	source := "собственные адреса Discord"
+	if len(good) == 0 && ctx.Err() == nil {
+		var poolReport []string
+		good, poolReport = p.test(ctx, pool, early)
+		report = append(report, poolReport...)
+		source = "другие адреса той же сети"
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	p.adopt(ctx, good, true)
+	if len(good) == 0 && p.path != "" {
+		_ = os.Remove(p.path)
+	}
 	if p.log == nil {
 		return len(good) > 0
 	}
@@ -180,7 +300,7 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
 	case len(good) == 0:
 		p.log.Warn("подбор адреса Discord: загрузка не дошла ни с одного адреса", "адреса", strings.Join(report, ", "))
 	case len(good) == len(own) && source == "собственные адреса Discord":
-		p.log.Info("подбор адреса Discord: все адреса отдают загрузку, замена не нужна", "адреса", strings.Join(report, ", "))
+		p.log.Info("подбор адреса Discord: все адреса отдают загрузку", "адреса", strings.Join(report, ", "))
 	default:
 		p.log.Info("подбор адреса Discord: клиент переведён на адреса, с которых загрузка доходит",
 			"источник", source, "выбраны", strings.Join(good, ", "), "адреса", strings.Join(report, ", "))
@@ -189,6 +309,10 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
 }
 
 func (p *discordAddrPicker) run(ctx context.Context) {
+	if p.unpin != nil {
+		defer p.unpin()
+	}
+	p.restore(ctx)
 	if !sleepContext(ctx, discordAddrStartDelay) {
 		return
 	}
@@ -232,18 +356,9 @@ func (p *discordAddrPicker) dial(ctx context.Context, network, addr string) (net
 	good := append([]string(nil), p.good...)
 	p.mu.Unlock()
 	for _, ip := range good {
-		key := ip + "|" + strings.ToLower(host)
-		p.mu.Lock()
-		ok, known := p.served[key]
-		p.mu.Unlock()
-		if !known {
-			ok = p.serves(ctx, ip, host)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			p.mu.Lock()
-			p.served[key] = ok
-			p.mu.Unlock()
+		ok := p.servesCached(ctx, ip, host)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		if !ok {
 			continue
@@ -253,4 +368,28 @@ func (p *discordAddrPicker) dial(ctx context.Context, network, addr string) (net
 		}
 	}
 	return p.base(ctx, network, addr)
+}
+
+func pinDiscordAddrBlock(entries []hosts.Entry) error {
+	domains := make([]string, 0, len(entries))
+	for _, e := range entries {
+		domains = append(domains, e.Host)
+	}
+	err := editHostsBlock(func(h *hosts.Hosts) (bool, error) {
+		return h.ApplyFirst(hosts.ManagedBlock{
+			ID:      discordAddrBlockID,
+			Comment: []string{"Discord: адрес, с которого загрузка доходит. Снимается при остановке обхода."},
+			Entries: entries,
+		})
+	})
+	if err == nil {
+		_ = recordHostsBlockApplied(discordAddrBlockID, domains)
+	}
+	return err
+}
+
+func unpinDiscordAddrBlock() {
+	if editHostsBlock(func(h *hosts.Hosts) (bool, error) { return h.Remove(discordAddrBlockID), nil }) == nil {
+		_ = removeHostsBlockRecord(discordAddrBlockID)
+	}
 }

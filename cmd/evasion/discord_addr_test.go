@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/fitting-1c/evasion/internal/hosts"
 )
 
 type addrFixture struct {
@@ -84,5 +87,49 @@ func TestDiscordAddrFallsBackToPoolAndToDirect(t *testing.T) {
 	}
 	if got := none.dial("discord.com:443"); got != "discord.com:443" {
 		t.Fatalf("dialed %s", got)
+	}
+}
+
+func TestDiscordAddrAdoptsFirstWorkingAddressPinsHostsAndRemembers(t *testing.T) {
+	f := newAddrFixture(
+		map[string][]string{"discord.com": {"162.159.136.232", "162.159.138.232"}},
+		map[string]bool{"162.159.136.232": true},
+		map[string]bool{"162.159.136.232|discord.com": true, "162.159.136.232|updates.discord.com": true},
+	)
+	var pinned []string
+	picks := 0
+	f.p.path = t.TempDir() + "/addr.json"
+	f.p.pin = func(entries []hosts.Entry) error {
+		pinned = nil
+		for _, e := range entries {
+			pinned = append(pinned, e.Host+"="+e.IP)
+		}
+		return nil
+	}
+	f.p.unpin = func() { pinned = nil }
+	f.p.onPick = func() { picks++ }
+	if !f.p.scan(context.Background()) {
+		t.Fatal("working address not found")
+	}
+	if got := strings.Join(pinned, " "); got != "discord.com=162.159.136.232 updates.discord.com=162.159.136.232" {
+		t.Fatalf("pinned %q", got)
+	}
+	if picks != 1 {
+		t.Fatalf("stuck connections dropped %d times, want 1", picks)
+	}
+
+	// Следующий запуск берёт запомненный адрес до всякой проверки.
+	next := newAddrFixture(nil, nil, map[string]bool{"162.159.136.232|discord.com": true})
+	next.p.path = f.p.path
+	next.p.restore(context.Background())
+	if got := next.dial("discord.com:443"); got != "162.159.136.232:443" {
+		t.Fatalf("restored picker dialed %s", got)
+	}
+	// Проверка не нашла ни одного адреса — запомненный сбрасывается.
+	if next.p.scan(context.Background()) {
+		t.Fatal("scan passed without addresses")
+	}
+	if got := next.dial("discord.com:443"); got != "discord.com:443" {
+		t.Fatalf("stale address kept: %s", got)
 	}
 }

@@ -83,8 +83,10 @@ func startDiscordWatchProxy(parent context.Context, listen string, logger *slog.
 	p := &discordDirectProxy{Listen: ln.Addr().String(), cancel: cancel, done: make(chan struct{})}
 	dial := discordproxy.DialContextFunc((&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext)
 	picker := newDiscordAddrPicker(netbind.DialContextFunc(dial), logger)
-	go picker.run(ctx)
-	server := &discordproxy.Server{Dial: picker.dial, Passthrough: dial, NoReply: discordNoReply, Logger: logger, StatsFile: discordProxyStatsPath, OnStall: func(host string) {
+	picker.path, picker.pin, picker.unpin = discordAddrPath, pinDiscordAddrBlock, unpinDiscordAddrBlock
+	var server *discordproxy.Server
+	picker.onPick = func() { server.Drop(discordAddrHost) }
+	server = &discordproxy.Server{Dial: picker.dial, Passthrough: dial, NoReply: discordNoReply, Logger: logger, StatsFile: discordProxyStatsPath, OnStall: func(host string) {
 		if discordAddrHost(host) {
 			picker.recheck()
 		}
@@ -92,8 +94,11 @@ func startDiscordWatchProxy(parent context.Context, listen string, logger *slog.
 			(*report)(host)
 		}
 	}}
+	pickerDone := make(chan struct{})
+	go func() { picker.run(ctx); close(pickerDone) }()
 	go func() {
 		_ = server.Serve(ctx, ln)
+		<-pickerDone
 		close(p.done)
 	}()
 	return p, nil
