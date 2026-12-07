@@ -406,6 +406,16 @@ func (a *App) SaveLogReport() (string, error) {
 	return path, nil
 }
 
+// CopyLogReport кладёт журнал подключения в буфер обмена и возвращает число
+// событий в нём.
+func (a *App) CopyLogReport() (int, error) {
+	lines := a.engine.logHistory()
+	if err := wr.ClipboardSetText(a.ctx, logReportText(appVersion, time.Now(), lines)); err != nil {
+		return 0, fmt.Errorf("не удалось скопировать журнал: %w", err)
+	}
+	return len(lines), nil
+}
+
 func logReportText(version string, now time.Time, lines []LogLine) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Evasion %s, журнал подключения\r\nСохранён: %s\r\nСобытий: %d\r\n\r\n", version, now.Format("2006-01-02 15:04:05"), len(lines))

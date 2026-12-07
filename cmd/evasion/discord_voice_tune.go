@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,4 +259,16 @@ func voiceUDPPorts(pkt capture.Packet) (src, dst uint16, ok bool) {
 		return 0, 0, false
 	}
 	return u.SrcPort(), u.DstPort(), true
+}
+
+// voiceDiscoveryRequest сообщает, что pkt — запрос IP discovery клиента к
+// голосовому серверу Discord по IPv4, и возвращает сервер и порт клиента.
+func voiceDiscoveryRequest(pkt capture.Packet) (server netip.AddrPort, clientPort uint16, ok bool) {
+	payload, _, hasPayload := voiceUDPPayload(pkt)
+	src, dst, hasPorts := voiceUDPPorts(pkt)
+	addr := voicePacketDestination(pkt)
+	if !hasPayload || !hasPorts || !addr.Is4() || !discordvoice.IsIPDiscoveryRequest(payload) {
+		return netip.AddrPort{}, 0, false
+	}
+	return netip.AddrPortFrom(addr, dst), src, true
 }

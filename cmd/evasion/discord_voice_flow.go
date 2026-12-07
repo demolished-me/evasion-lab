@@ -86,6 +86,7 @@ type voiceFlows struct {
 	open   func(filter string) (quicCapture, error)
 
 	probes *voiceProbes
+	local  *voiceLocal
 
 	mu      sync.Mutex
 	active  map[netip.AddrPort]func()
@@ -194,6 +195,9 @@ func runVoiceFlow(ctx context.Context, conn quicConn, server netip.AddrPort, tun
 // probe проверяет все способы на сервере server своими запросами и переводит
 // клиент на первый, с которым поток не глохнет.
 func (f *voiceFlows) probe(server netip.AddrPort, tuner *voiceTuner) {
+	if f.local != nil && f.local.disable() {
+		f.logger.Warn("голос Discord: с местным ответом IP discovery звук от сервера тоже не пошёл, местный ответ выключен", "адрес", server.String())
+	}
 	f.mu.Lock()
 	if f.probing || time.Since(f.probed) < voiceTuneRest {
 		f.mu.Unlock()

@@ -580,6 +580,8 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 	tgEngine := newTelegramCallEngine(owner, newTelegramReflectorTracker())
 	tuner := newVoiceTuner(voiceRecipePath)
 	flows := newVoiceFlows(ctx, logger)
+	local := newVoiceLocal(ctx, flows.probes)
+	flows.local = local
 	diagnosticsCtx, stopDiagnostics := context.WithCancel(ctx)
 	diagnosticsDone := make(chan struct{})
 	go func() {
@@ -659,6 +661,31 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
 					}
 				}
 				continue
+			}
+		}
+		if server, clientPort, ok := voiceDiscoveryRequest(pkt); ok {
+			now := time.Now()
+			mode, ext, note := local.decide(server, now)
+			if note != "" {
+				logger.Info("голос Discord: "+note, "адрес", server.String())
+			}
+			if mode == voiceLocalUnknown {
+				// Идёт разведка внешнего адреса: клиент повторит запрос сам.
+				continue
+			}
+			if mode == voiceLocalAnswer {
+				if pkts, ok := local.answer(pkt, server, clientPort, ext, now); ok {
+					for _, p := range pkts {
+						if err := conn.Send(p); err != nil {
+							logger.Warn("десинк голоса: не удалось отправить пакет", "ошибка", err)
+						}
+					}
+					acted++
+					logger.Info("голос Discord: клиенту дан местный ответ IP discovery, запрос на сервер не ушёл",
+						"адрес", server.String(), "внешний_адрес", netip.AddrPortFrom(ext, clientPort).String())
+					flows.Watch(server, clientPort, tuner)
+					continue
+				}
 			}
 		}
 		if _, target := buildVoiceDecoysFor(pkt, fool, ttl, voiceDecoyRepeats, payload, nil, nil); target == voiceTargetDiscord {

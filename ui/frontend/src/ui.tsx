@@ -218,51 +218,56 @@ export function Dialog({ open, onClose, title, text, icon, children }: { open: b
 /* ───────────── Журнал ───────────── */
 export type FeedLine = { at: string; level: string; msg: string; attrs: string };
 
-// Кнопка сохранения журнала в файл. Живёт в углу блока журнала.
-function FeedSave({ onSave }: { onSave: () => Promise<string> }) {
+// Действие над журналом: значок в углу блока. Итог (путь файла, число
+// событий либо ошибка) показывается подсказкой, а значок сменяется галочкой.
+function FeedAction({ kind, tip, run }: { kind: "file" | "copy"; tip: string; run: () => Promise<string> }) {
   const [phase, setPhase] = useState<"idle" | "busy" | "done" | "fail">("idle");
-  const [tip, setTip] = useState("");
+  const [result, setResult] = useState("");
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const save = async () => {
+  const act = async () => {
     if (phase === "busy") return;
     window.clearTimeout(timer.current);
     setPhase("busy");
     try {
-      const path = await onSave();
-      if (!path) { setPhase("idle"); return; }
-      setTip(path);
+      const text = await run();
+      if (!text) { setPhase("idle"); return; }
+      setResult(text);
       setPhase("done");
     } catch (e) {
-      setTip(String(e));
+      setResult(String(e));
       setPhase("fail");
     }
-    timer.current = window.setTimeout(() => setPhase("idle"), 2600);
+    timer.current = window.setTimeout(() => setPhase("idle"), 2400);
   };
-  const label = phase === "busy" ? "Сохраняем…" : phase === "done" ? "Сохранено" : phase === "fail" ? "Не сохранилось" : "Сохранить журнал";
   return (
-    <button type="button" className={`feed-save feed-save--${phase}`} onClick={() => void save()} aria-busy={phase === "busy"} aria-live="polite"
-      data-tip={phase === "done" || phase === "fail" ? tip : "Сохранить весь журнал в текстовый файл"}>
-      <svg className="feed-save__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path className="feed-save__tray" d="M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2" />
-        <g className="feed-save__arrow"><path d="M12 4.5v10" /><path d="M8 11l4 4 4-4" /></g>
-        <circle className="feed-save__spin" cx="12" cy="12" r="6.5" pathLength="100" />
-        <path className="feed-save__check" d="M7.5 10.5l3.2 3.2 5.8-6.4" pathLength="100" />
-        <path className="feed-save__cross" d="M8.5 6.5l7 7M15.5 6.5l-7 7" pathLength="100" />
+    <button type="button" className={`feed-act feed-act--${phase}`} onClick={() => void act()} aria-label={tip} aria-busy={phase === "busy"}
+      data-tip={phase === "done" || phase === "fail" ? result : tip}>
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        {kind === "file"
+          ? <g className="feed-act__glyph"><path d="M5 15.5v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" /><g className="feed-act__move"><path d="M12 4.5v10" /><path d="M8.5 11l3.5 3.5 3.5-3.5" /></g></g>
+          : <g className="feed-act__glyph"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5" /><path className="feed-act__move" d="M15.5 5.5v-.5a1.5 1.5 0 0 0-1.5-1.5H6A2.5 2.5 0 0 0 3.5 6v8A1.5 1.5 0 0 0 5 15.5h.5" /></g>}
+        <circle className="feed-act__spin" cx="12" cy="12" r="7" pathLength="100" />
+        <path className="feed-act__check" d="M6.5 12.5l3.6 3.6 7.4-8.2" pathLength="100" />
+        <path className="feed-act__cross" d="M7.5 7.5l9 9M16.5 7.5l-9 9" pathLength="100" />
       </svg>
-      <span>{label}</span>
     </button>
   );
 }
 
-export function Feed({ logs, limit = 80, empty = "Здесь появятся события", onSave }: { logs: FeedLine[]; limit?: number; empty?: string; onSave?: () => Promise<string> }) {
+export function Feed({ logs, limit = 80, empty = "Здесь появятся события", onSave, onCopy }: { logs: FeedLine[]; limit?: number; empty?: string; onSave?: () => Promise<string>; onCopy?: () => Promise<string> }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const shown = logs.slice(-limit);
   useEffect(() => { const el = box.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [shown.length, shown[shown.length - 1]?.at]);
   if (!shown.length) return <p className="feed feed--empty">{empty}</p>;
   const clock = (at: string) => { const t = Date.parse(at); return Number.isFinite(t) ? new Date(t).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""; };
-  const save = onSave && <div className="feed-bar"><FeedSave onSave={onSave} /></div>;
+  const save = (onSave || onCopy) && (
+    <div className="feed-bar" role="group" aria-label="Сохранить журнал">
+      {onCopy && <FeedAction kind="copy" tip="Скопировать журнал в буфер обмена" run={onCopy} />}
+      {onSave && <FeedAction kind="file" tip="Сохранить журнал в файл .txt" run={onSave} />}
+    </div>
+  );
   return (
     <div className="feed-wrap">
     {save}

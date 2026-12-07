@@ -61,6 +61,18 @@ func (p *voiceProbes) outbound(port uint16) (recipe voiceRecipe, first, probe bo
 	return entry.recipe, first, true
 }
 
+func (p *voiceProbes) register(port uint16, recipe voiceRecipe) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ports[port] = &voiceProbePort{recipe: recipe}
+}
+
+func (p *voiceProbes) release(port uint16) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.ports, port)
+}
+
 func (p *voiceProbes) owns(port uint16) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -101,14 +113,8 @@ func (p *voiceProbes) one(ctx context.Context, server netip.AddrPort, recipe voi
 		return 0, 0
 	}
 	defer conn.Close()
-	p.mu.Lock()
-	p.ports[port] = &voiceProbePort{recipe: recipe}
-	p.mu.Unlock()
-	defer func() {
-		p.mu.Lock()
-		delete(p.ports, port)
-		p.mu.Unlock()
-	}()
+	p.register(port, recipe)
+	defer p.release(port)
 	request := make([]byte, 74)
 	request[1], request[3] = 0x01, 70
 	if _, err := rand.Read(request[4:8]); err != nil {
