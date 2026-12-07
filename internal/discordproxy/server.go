@@ -410,6 +410,7 @@ func (s *Server) handle(ctx context.Context, client net.Conn) {
 
 	var lastUp, connDown, discard atomic.Int64
 	var pending atomic.Int64 // сколько клиент отправил после последнего байта от узла
+	var answers atomic.Int64 // сколько раз узел ответил на отправленное клиентом
 	var finished atomic.Bool // клиент отправил первую запись с данными приложения
 	var flight atomic.Int64  // сколько узел прислал к моменту, когда клиент завершил рукопожатие
 	var asked atomic.Int64 // сколько клиент отправил к концу своего рукопожатия
@@ -417,7 +418,7 @@ func (s *Server) handle(ctx context.Context, client net.Conn) {
 	if s.NoReply > 0 {
 		watchCtx, stopWatch := context.WithCancel(ctx)
 		defer stopWatch()
-		go s.watch(watchCtx, host, &up, &down, &lastUp, &connDown, &flight, &pending, &asked, &finished, func() {
+		go s.watch(watchCtx, host, &up, &down, &lastUp, &connDown, &flight, &pending, &asked, &answers, &finished, func() {
 			_ = upstream.Close()
 			_ = client.Close()
 		})
@@ -441,7 +442,7 @@ func (s *Server) handle(ctx context.Context, client net.Conn) {
 		close(done)
 	}()
 	replies := countingWriter{w: client, n: &down, total: &stats.down, stamp: &stats.lastDown, first: &stats.replied}
-	_, _ = io.Copy(serverReply{countingWriter{w: replies, n: &discard, total: &discard, stamp: &connDown}, &pending, &recordCut{partial: &partial}}, upstream)
+	_, _ = io.Copy(serverReply{countingWriter{w: replies, n: &discard, total: &discard, stamp: &connDown}, &pending, &answers, &recordCut{partial: &partial}}, upstream)
 	_ = upstream.Close()
 	_ = client.Close()
 	<-done
@@ -509,11 +510,14 @@ func (c clientReply) Write(p []byte) (int, error) {
 type serverReply struct {
 	countingWriter
 	pending *atomic.Int64
+	answers *atomic.Int64
 	cut     *recordCut
 }
 
 func (r serverReply) Write(p []byte) (int, error) {
-	r.pending.Store(0)
+	if r.pending.Swap(0) > 0 {
+		r.answers.Add(1)
+	}
 	r.cut.feed(p)
 	return r.countingWriter.Write(p)
 }
@@ -593,6 +597,14 @@ const (
 	quietDropLimit    = 3
 )
 
+// liveSocketAnswers — столько ответов узла отличают живой обмен от билетов
+// сеанса, пришедших после первого запроса.
+const liveSocketAnswers = 3
+
+func liveSocket(host string, answers int64) bool {
+	return answers >= liveSocketAnswers && strings.HasSuffix(strings.ToLower(host), ".discord.media")
+}
+
 // allowQuietDrop ограничивает обрывы таких соединений: так же выглядит и
 // исправное соединение, открытое клиентом про запас.
 func (s *Server) allowQuietDrop(host string) bool {
@@ -627,7 +639,7 @@ const stallChecks = 6
 // Живой узел присылает свою часть рукопожатия разом, а на его завершение
 // сразу отвечает билетами сеанса и настройками HTTP/2, поэтому тишина в любой
 // из этих точек означает обмен, замороженный по дороге.
-func (s *Server) watch(ctx context.Context, host string, up, down, lastUp, lastDown, flight, pending, asked *atomic.Int64, finished *atomic.Bool, drop func()) {
+func (s *Server) watch(ctx context.Context, host string, up, down, lastUp, lastDown, flight, pending, asked, answers *atomic.Int64, finished *atomic.Bool, drop func()) {
 	ticker := time.NewTicker(s.NoReply / 2)
 	defer ticker.Stop()
 	for range stallChecks * 2 {
@@ -648,6 +660,11 @@ func (s *Server) watch(ctx context.Context, host string, up, down, lastUp, lastD
 			switch {
 			case got <= flight.Load():
 				reason = "узел молчит после рукопожатия"
+			case liveSocket(host, answers.Load()):
+				// Постоянное соединение голосового узла: клиент шлёт по нему
+				// сообщения, на которые узел и не должен отвечать, а зависшее
+				// клиент замечает сам по пропущенному heartbeat.
+				continue
 			case pending.Load() >= requestBytes:
 				reason = "узел не отвечает на запрос"
 			case sent-asked.Load() >= quietRequestBytes && got-flight.Load() < quietReplyBytes &&
