@@ -23,9 +23,10 @@ const (
 	discordVoiceWARPStateFile   = "warp-discord-voice.json"
 	discordVoiceWARPProfileFile = "discord-voice-warp-profile"
 	discordVoiceWARPLock        = "discord-voice-route.lock"
-	// QUIC (443) и DNS клиента идут как раньше: в туннель уходит только
-	// голос, видео и демонстрация экрана.
-	discordVoiceWARPFilter = "udp and udp.DstPort != 443 and udp.DstPort != 53"
+	// В канал попадает только UDP к портам голосовых серверов Discord, и из
+	// него — только потоки самого клиента Discord. Прочий UDP машины канал не
+	// видит вовсе.
+	discordVoiceWARPFilter = "udp and " + voiceMediaPorts
 )
 
 // discordVoiceClients — исполняемые файлы клиента Discord.
