@@ -301,7 +301,7 @@ func (p *youtubeMux) probe(ctx context.Context, name, target, url string, short 
 		if dial == nil {
 			dial = (&net.Dialer{Timeout: 3 * time.Second}).DialContext
 		}
-		c, e := dial(ctx, network, address)
+		c, e := dial(ctx, network, youtubePinned(ctx, address))
 		if e != nil {
 			return nil, e
 		}
@@ -427,6 +427,9 @@ func youtubeOnlyDNSFailures(checks []youtubeCheck) bool {
 }
 
 type youtubeRecovery struct {
+	// imagePin закрепляет узел превью за рабочим адресом, когда превью не
+	// идут ни на одном профиле; nil — не используется.
+	imagePin       *youtubeImagePin
 	paused         func() bool
 	route          func(bool)
 	fallback       bool
@@ -587,6 +590,9 @@ func youtubeImageOK(checks []youtubeCheck) bool {
 }
 
 func (a *youtubeRecovery) resetNetwork(id string, clearMedia bool) {
+	if a.imagePin != nil {
+		a.imagePin.clear()
+	}
 	a.network = id
 	a.warm = a.load(id)
 	a.p.mu.Lock()
@@ -786,15 +792,22 @@ func (a *youtubeRecovery) round(ctx context.Context) time.Duration {
 		}
 		if name == "" {
 			if a.log != nil {
-				a.log.Warn("YouTube: превью (i.ytimg.com) не открываются ни на одном профиле, остальной YouTube работает")
+				a.log.Warn("YouTube: превью (i.ytimg.com) не открываются ни на одном профиле, остальной YouTube работает; проверяются другие адреса")
 			}
-			a.state.Phase = "unavailable"
-			a.emit()
-			return 30 * time.Second
-		}
-		a.p.setImage(name)
-		if a.log != nil {
-			a.log.Info("YouTube: для превью подобран отдельный профиль", "профиль", name)
+			pinned := a.imagePin != nil && a.imagePin.pin(ctx)
+			if ctx.Err() != nil || a.identity() != id {
+				return 0
+			}
+			if !pinned {
+				a.state.Phase = "unavailable"
+				a.emit()
+				return 30 * time.Second
+			}
+		} else {
+			a.p.setImage(name)
+			if a.log != nil {
+				a.log.Info("YouTube: для превью подобран отдельный профиль", "профиль", name)
+			}
 		}
 		a.consecutive = 0
 		a.failureByShape = [2]int{}
@@ -925,6 +938,10 @@ func (a *youtubeRecovery) logState() {
 		"маршрут", a.state.Route, "срывов", a.state.Failures, "не_прошли", strings.Join(failed, ","), "узел_видео", a.media)
 }
 func (a *youtubeRecovery) run(ctx context.Context) {
+	if a.imagePin != nil {
+		a.imagePin.clear()
+		defer a.imagePin.clear()
+	}
 	defer func() { a.setFallback(false); a.state.Phase = "stopped"; a.emit() }()
 	for {
 		d := a.round(ctx)

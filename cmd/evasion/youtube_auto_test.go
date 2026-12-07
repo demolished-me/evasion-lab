@@ -844,3 +844,45 @@ func TestYouTubeImageScanFailureKeepsProfiles(t *testing.T) {
 		t.Fatalf("site=%q image=%q phase=%q", a.p.current(), a.p.imageProfile(), a.state.Phase)
 	}
 }
+
+func TestYouTubeImagePinnedToWorkingAddressWhenNoProfileHelps(t *testing.T) {
+	a, _ := recoveryFixture(t)
+	applied, cleared := "", 0
+	var tried []string
+	a.imagePin = &youtubeImagePin{
+		lookup: func(_ context.Context, host string) []string {
+			switch host {
+			case "i.ytimg.com":
+				return []string{"10.0.0.1"}
+			case "www.youtube.com":
+				return []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
+			}
+			return nil
+		},
+		works: func(_ context.Context, ip string) bool { tried = append(tried, ip); return ip == "10.0.0.2" },
+		apply: func(ip string) error { applied = ip; return nil },
+		clear: func() { cleared++ },
+	}
+	a.measure = func(context.Context, string, bool) []youtubeCheck {
+		return []youtubeCheck{{Target: "site", OK: true}, {Target: "image", OK: applied != ""}, {Target: "media_transport", OK: true}}
+	}
+	a.round(context.Background())
+	a.round(context.Background())
+	if applied != "10.0.0.2" || len(tried) != 2 || a.state.Phase != "recovered" || a.p.current() != "current" || a.p.imageProfile() != "" {
+		t.Fatalf("applied=%q tried=%v phase=%q", applied, tried, a.state.Phase)
+	}
+	a.resetNetwork("other", true)
+	if cleared != 1 {
+		t.Fatalf("pin survived a network change: cleared=%d", cleared)
+	}
+}
+
+func TestYouTubePinnedProbeDialsGivenAddress(t *testing.T) {
+	ctx := context.WithValue(context.Background(), youtubePinKey{}, "10.0.0.2")
+	if got := youtubePinned(ctx, "i.ytimg.com:443"); got != "10.0.0.2:443" {
+		t.Fatal(got)
+	}
+	if got := youtubePinned(context.Background(), "i.ytimg.com:443"); got != "i.ytimg.com:443" {
+		t.Fatal(got)
+	}
+}
