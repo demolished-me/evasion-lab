@@ -22,7 +22,9 @@ import (
 const (
 	// Отдельное устройство WARP: с общим ключом туннели голоса и игры
 	// отбирали бы сессию друг у друга.
-	discordVoiceWARPStateFile   = "warp-discord-voice.json"
+	discordVoiceWARPStateFile = "warp-discord-voice.json"
+	// Запасной туннель живёт на втором устройстве по той же причине.
+	discordVoiceWARPSpareFile   = "warp-discord-voice-2.json"
 	discordVoiceWARPProfileFile = "discord-voice-warp-profile"
 	discordVoiceWARPLock        = "discord-voice-route.lock"
 	// В канал попадает только UDP к портам голосовых серверов Discord, и из
@@ -45,9 +47,15 @@ func discordVoiceWARPRoute(dir string, images []string) warpUDPRoute {
 		moved:   "звук переведён на новый туннель",
 		options: gamefilter.Options{Mode: "strong", Protocol: "udp", Executables: images, System: true},
 		running: func() []string { return gamefilter.SystemImages(discordVoiceClients...) },
-		open: func(ctx context.Context, logger *slog.Logger) (*tunnel.Tunnel, error) {
-			return openUDPWARP(ctx, dir, discordVoiceWARPStateFile, discordVoiceWARPProfileFile, logger)
+		open: func(ctx context.Context, logger *slog.Logger, slot int) (*tunnel.Tunnel, error) {
+			state := discordVoiceWARPStateFile
+			if slot == 1 {
+				state = discordVoiceWARPSpareFile
+			}
+			return openUDPWARP(ctx, dir, state, discordVoiceWARPProfileFile, logger)
 		},
+		standby:  true,
+		heal:     true,
 		yield:    externalVPNActive(),
 		filter:   discordVoiceWARPFilter,
 		priority: discordVoiceWARPPriority,

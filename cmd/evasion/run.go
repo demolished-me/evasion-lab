@@ -208,7 +208,7 @@ func runCommand(ctx context.Context, args []string) error {
 		if *ytProfile != "" && !youtubeProfileAllowed(*ytProfile) {
 			return fmt.Errorf("неизвестный профиль YouTube %q", *ytProfile)
 		}
-		return runIntercept(interceptOptions{
+		return runInterceptFollowingVPN(interceptOptions{
 			ctx:              ctx,
 			cfg:              cfg,
 			domainSet:        domainSet,

@@ -37,6 +37,16 @@ const (
 	albionRouteIdle        = time.Minute
 )
 
+const (
+	warpSpareRetry = time.Minute      // пауза после неудачного подъёма запасного туннеля
+	warpSpareCheck = 30 * time.Second // проверка запасного туннеля
+	// Сервер считается молчащим, когда клиент шлёт поток (не редкие
+	// поддерживающие пакеты) и за это время не пришло ни одного ответа.
+	warpHealSilence = 12 * time.Second
+	warpHealPackets = 200
+	warpHealReset   = 10 * time.Minute // после этого починка начинается с первого шага
+)
+
 // albionRouteCommand держит маршрут Albion Online: UDP клиента к серверам
 // регионов, недоступных напрямую, идёт через туннель WARP, остальной трафик
 // игры и машины не меняется. Туннель живёт, только пока запущен клиент.
@@ -180,9 +190,15 @@ type warpUDPRoute struct {
 	moved   string // что переведено на новый туннель
 	options gamefilter.Options
 	running func() []string
-	open    func(context.Context, *slog.Logger) (*tunnel.Tunnel, error)
-	route   func(netip.Addr) bool
-	filter  string
+	// open поднимает туннель на устройстве WARP с номером slot (0 или 1).
+	open func(ctx context.Context, logger *slog.Logger, slot int) (*tunnel.Tunnel, error)
+	// standby — держать рядом готовый запасной туннель на втором устройстве.
+	standby bool
+	// heal — чинить канал, когда туннель жив, а сервер молчит: сначала
+	// открыть поток клиента заново, затем перейти на запасной туннель.
+	heal   bool
+	route  func(netip.Addr) bool
+	filter string
 	// priority — приоритет перехвата; нулевой — как у игрового канала.
 	priority int16
 	// carried вызывается, когда потоки начали идти через туннель или туннель
@@ -200,7 +216,7 @@ func albionWARPRoute(dir string, exes, images []string) warpUDPRoute {
 		moved:   "потоки игры переведены на новый туннель",
 		options: gamefilter.Options{Mode: "strong", Protocol: "udp", Executables: mergeImages(exes, albionDesyncTargets(images))},
 		running: func() []string { return albionRunning(exes) },
-		open: func(ctx context.Context, logger *slog.Logger) (*tunnel.Tunnel, error) {
+		open: func(ctx context.Context, logger *slog.Logger, _ int) (*tunnel.Tunnel, error) {
 			return openAlbionWARP(ctx, dir, logger)
 		},
 		route:  albionTunneled,
@@ -219,7 +235,7 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	first, err := r.open(ctx, logger)
+	first, err := r.open(ctx, logger, 0)
 	if err != nil {
 		return fmt.Errorf("WARP недоступен: %w", err)
 	}
@@ -243,27 +259,77 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 		reopening chan reopened
 		lostAt    time.Time
 		retryAt   time.Time
+		probed    time.Time
+	)
+	// slot — устройство WARP действующего туннеля; запасной живёт на другом.
+	slot := 0
+	var (
+		spare       *tunnel.Tunnel
+		sparing     chan reopened
+		spareAt     time.Time // не раньше этого поднимать запасной
+		spareProbed time.Time
+		healStep    int
+		healAt      time.Time
 	)
 	reopen := func() {
 		ch := make(chan reopened, 1)
 		reopening = ch
+		at := slot
 		go func() {
-			tn, err := r.open(ctx, logger)
+			tn, err := r.open(ctx, logger, at)
 			ch <- reopened{tn, err}
 		}()
 	}
+	openSpare := func() {
+		ch := make(chan reopened, 1)
+		sparing = ch
+		at := 1 - slot
+		go func() {
+			tn, err := r.open(ctx, logger, at)
+			ch <- reopened{tn, err}
+		}()
+	}
+	// takeSpare переводит потоки на запасной туннель, если он жив.
+	takeSpare := func(since time.Time, why string) bool {
+		if spare == nil {
+			return false
+		}
+		tn := spare
+		spare = nil
+		if err := albionProbe(ctx, tn); err != nil {
+			_ = tn.Close()
+			return false
+		}
+		replayed := link.swap(tn)
+		slot = 1 - slot
+		probed = time.Now()
+		if r.carried != nil {
+			r.carried()
+		}
+		logger.Info(r.label+": "+r.moved, "пир", tn.Endpoint(), "причина", why, "запасной", true, "без_связи_мс", time.Since(since).Milliseconds(), "повторено_пакетов", replayed)
+		return true
+	}
 	defer func() {
-		if reopening != nil {
-			cancel()
-			if r := <-reopening; r.tn != nil {
-				_ = r.tn.Close()
+		cancel()
+		for _, ch := range []chan reopened{reopening, sparing} {
+			if ch != nil {
+				if r := <-ch; r.tn != nil {
+					_ = r.tn.Close()
+				}
 			}
 		}
+		if spare != nil {
+			_ = spare.Close()
+		}
 	}()
+	if r.standby {
+		openSpare()
+	}
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	seen, probed := time.Now(), time.Now()
+	seen := time.Now()
+	probed = time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -289,6 +355,18 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 				r.carried()
 			}
 			logger.Info(r.label+": "+r.moved, "пир", res.tn.Endpoint(), "без_связи_мс", time.Since(lostAt).Milliseconds(), "повторено_пакетов", replayed)
+		case res := <-sparing:
+			sparing = nil
+			if res.err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				spareAt = time.Now().Add(warpSpareRetry)
+				logger.Info(r.label+": запасной туннель не поднялся, повтор позже", "err", res.err)
+				continue
+			}
+			spare, spareProbed = res.tn, time.Now()
+			logger.Info(r.label+": запасной туннель готов", "пир", res.tn.Endpoint())
 		case <-tick.C:
 			if r.yield != nil && r.yield() {
 				return errWARPYield
@@ -310,6 +388,40 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 			if reopening != nil {
 				continue
 			}
+			if r.standby && sparing == nil {
+				switch {
+				case spare == nil:
+					if time.Now().After(spareAt) {
+						openSpare()
+					}
+				case time.Since(spareProbed) >= warpSpareCheck:
+					spareProbed = time.Now()
+					if err := albionProbe(ctx, spare); err != nil {
+						_ = spare.Close()
+						spare = nil
+					}
+				}
+			}
+			if r.heal {
+				if !healAt.IsZero() && time.Since(healAt) >= warpHealReset {
+					healStep, healAt = 0, time.Time{}
+				}
+				if quiet, packets := link.silence(); quiet >= warpHealSilence && packets >= warpHealPackets && healStep < 2 && albionProbe(ctx, link.tunnel()) == nil {
+					probed = time.Now()
+					healStep++
+					healAt = time.Now()
+					link.answered()
+					switch {
+					case healStep == 1 && r.carried != nil:
+						logger.Warn(r.label+": туннель жив, а сервер молчит, поток клиента открывается заново", "молчание_с", int(quiet.Seconds()), "пакетов_клиента", packets)
+						r.carried()
+					case takeSpare(time.Now(), "сервер молчит"):
+					default:
+						logger.Warn(r.label+": сервер молчит и после переподключения, запасного туннеля нет", "молчание_с", int(quiet.Seconds()), "пакетов_клиента", packets)
+					}
+					continue
+				}
+			}
 			if !retryAt.IsZero() {
 				if time.Now().After(retryAt) {
 					retryAt = time.Time{}
@@ -329,6 +441,9 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 				continue
 			}
 			lostAt = stalledAt
+			if takeSpare(stalledAt, "туннель перестал отвечать") {
+				continue
+			}
 			logger.Warn(r.label+": туннель перестал отвечать, поднимаю новый", "err", err)
 			reopen()
 		}
