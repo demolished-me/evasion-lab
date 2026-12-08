@@ -92,6 +92,7 @@ func runCommand(ctx context.Context, args []string) error {
 		groupsFlag      = fs.String("groups", "", "ограничить радиус группами через запятую")
 		albionRouteFlag = fs.Bool("albion-route", true, "intercept: при запущенном Albion Online вести регионы, закрытые провайдером, через WARP")
 		voiceWARPFlag   = fs.Bool("discord-voice-warp", true, "intercept: без стороннего VPN вести UDP голоса Discord через WARP")
+		albionGames     = fs.String("albion-route-games", "", "intercept: файл со списком игр пользователя; маршрут Albion работает, только если клиент игры в нём есть")
 		servicesOff     = fs.String("services-off", "", "выключенные сервисы через запятую: discord|youtube|instagram|voice-warp")
 		radiusFlag      = fs.String("radius", "", "режим радиуса: groups|all (переопределяет конфиг)")
 		stateDir        = fs.String("state-dir", defaultStateDir, "каталог состояния для команд status и portfolio")
@@ -173,6 +174,7 @@ func runCommand(ctx context.Context, args []string) error {
 	if *albionRouteFlag || *voiceWARPFlag {
 		addWARPRegistrationHost(cfg)
 	}
+	albionGamesFile = *albionGames
 	off, err := parseServicesOff(*servicesOff)
 	if err != nil {
 		return err

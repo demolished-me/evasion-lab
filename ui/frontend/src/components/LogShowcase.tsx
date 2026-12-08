@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { LogLine } from "../api";
 import { emptyFlow, resume, STEP } from "../logFlow";
-import { events, HOSTS_UNAVAILABLE_WARNING } from "../logPhrases";
+import { events, HOSTS_UNAVAILABLE_WARNING, type Said } from "../logPhrases";
 import { startVisibleLoop } from "../windowActivity";
 
 const TAB_HEIGHT = 34, TAB_WIDTH = 124, TAB_RADIUS = 16, NOTCH = 18, RADIUS = 22;
@@ -16,8 +16,8 @@ const ROW = 26;
 let flow = emptyFlow();
 
 // The journal drifts up behind the glass, one line at a time; each event is shown once, and with nothing new the feed stands still.
-export function LogStream({ logs, live, motion, session = "" }: { logs: LogLine[]; live: boolean; motion: boolean; session?: string }) {
-  const lines = events(logs);
+export function LogStream({ logs, live, motion, session = "", extra = [] }: { logs: LogLine[]; live: boolean; motion: boolean; session?: string; extra?: Said[] }) {
+  const lines = [...events(logs), ...extra];
   const source = useRef(lines);
   source.current = lines;
   // Back on the screen: the run is already where it would have drifted to, and its last line glides in at once.

@@ -74,7 +74,9 @@ type GameAdaptiveState struct {
 }
 type GameFilterView struct {
 	// Armed — фильтр включён «по требованию» и ждёт запуска выбранной игры.
-	Armed          bool               `json:"armed"`
+	Armed bool `json:"armed"`
+	// Running — добавленные игры, процессы которых сейчас запущены.
+	Running        []string           `json:"running"`
 	Transport      GameTransportState `json:"transport"`
 	Processes      []GameProcessState `json:"processes"`
 	Adaptive       GameAdaptiveState  `json:"adaptive"`
@@ -256,7 +258,7 @@ func readGameSnapshot(base string, pid int, mode, protocol string, now time.Time
 }
 
 func (a *App) GetGameFilter() GameFilterView {
-	v := GameFilterView{Settings: defaultGameSettings(), ActiveMode: "off", ActiveProtocol: "both", Targets: []string{}, Processes: []GameProcessState{}}
+	v := GameFilterView{Settings: defaultGameSettings(), ActiveMode: "off", ActiveProtocol: "both", Targets: []string{}, Processes: []GameProcessState{}, Running: []string{}}
 	l, err := resolveLayout()
 	if err != nil {
 		v.Error = err.Error()
@@ -268,6 +270,9 @@ func (a *App) GetGameFilter() GameFilterView {
 	a.gameMu.Unlock()
 	if err != nil {
 		v.Error = err.Error()
+	}
+	if games, gerr := runningGames(v.Settings); gerr == nil && games != nil {
+		v.Running = games
 	}
 	phase, lastErr, pid, args := a.games.gameRun()
 	var activeArgs []string
@@ -341,7 +346,8 @@ func (a *App) ApplyGameFilter(opts StartOptions) error {
 	if err != nil {
 		return err
 	}
-	if settings.Mode == "off" {
+	// Без добавленных игр игровой обход не работает вовсе.
+	if settings.Mode == "off" || len(settings.Executables) == 0 {
 		a.gameArmed.Store(false)
 		return a.games.stop()
 	}
@@ -351,8 +357,8 @@ func (a *App) ApplyGameFilter(opts StartOptions) error {
 	if settings.OnDemand {
 		// Взвести сторожа; сам фильтр поднимается только при запущенной игре.
 		a.gameArmed.Store(true)
-		names, perr := runningProcessNames()
-		if perr == nil && !anyGameRunning(settings, names) {
+		games, perr := runningGames(settings)
+		if perr == nil && len(games) == 0 {
 			return a.games.stop()
 		}
 	} else {
@@ -374,7 +380,7 @@ func (a *App) startGameFilterLocked() error {
 	if err != nil {
 		return err
 	}
-	if settings.Mode == "off" {
+	if settings.Mode == "off" || len(settings.Executables) == 0 {
 		return a.games.stop()
 	}
 	if err = a.games.stop(); err != nil {

@@ -30,3 +30,9 @@ test("the proxy summary is totalled per service",()=>{
   assert.deepEqual([...events([{at:"t1",...line("прокси Discord: соединения клиента",attrs)}])].map((e)=>e.text),["Discord: принято 2,0 МБ","Threads: 3 из 4 без ответа"]);
 });
 test("each phrase is tied to the event it came from",()=>assert.deepEqual([...events([{at:"t1",...line("связность восстановлена")},{at:"t2",...line("wg")},{at:"t3",...line("связность восстановлена")}])].map((e)=>e.key),["t1|Связь восстановлена","t3|Связь восстановлена"]));
+test("the feed names the games the user added, and says nothing with an empty list",()=>{
+  const {gameEvents}=exportsObject;
+  assert.equal(gameEvents([],["C:\\x.exe"],1).length,0);
+  assert.deepEqual([...gameEvents(["C:\\Games\\Albion-Online.exe","D:\\G\\Other.exe"],["c:\\games\\albion-online.exe"],2)].map((e)=>e.text),["Игра запущена: Albion-Online","Ждём запуск: Other"]);
+  assert.equal(plain(line("маршрут Albion включён: жду запуск клиента")),"");
+});

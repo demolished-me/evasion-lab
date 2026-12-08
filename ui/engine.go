@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -240,6 +241,8 @@ func (m *engineManager) start(l layout, opts StartOptions, gameFlags ...string) 
 	if off := opts.servicesOff(); len(off) > 0 {
 		args = append(args, "--services-off", strings.Join(off, ","))
 	}
+	// Маршрут Albion включается, только если игра добавлена на вкладке «Игры».
+	args = append(args, "--albion-route-games", filepath.Join(l.Base, "game-filter.json"))
 	args = append(args, customIPArgs(l.Base)...)
 	if len(gameFlags) > 0 {
 		args = append([]string{"run", "--game-only", "--json", "--stop-on-stdin-eof"}, gameFlags...)

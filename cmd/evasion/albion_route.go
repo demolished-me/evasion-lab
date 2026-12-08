@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -87,9 +88,19 @@ func runAlbionRoute(ctx context.Context, dir string, exes []string, logger *slog
 	}
 	defer lock.Release()
 
-	logger.Info("маршрут Albion включён: жду запуск клиента")
 	registerWait := albionRegisterRetry
+	waiting := false
 	for ctx.Err() == nil {
+		// Игра не добавлена пользователем в «Игры» — маршрут её не ждёт и не трогает.
+		if !albionSelected(albionGamesFile) {
+			waiting = false
+			albionSleep(ctx, 2*time.Second)
+			continue
+		}
+		if !waiting {
+			waiting = true
+			logger.Info("маршрут Albion включён: жду запуск клиента")
+		}
 		images := albionRunning(exes)
 		if len(images) == 0 {
 			albionSleep(ctx, 2*time.Second)
@@ -142,6 +153,35 @@ func startAlbionRoute(ctx context.Context, dir string, logger *slog.Logger) func
 		}
 	}()
 	return func() { <-done }
+}
+
+// albionGamesFile — список игр пользователя (game-filter.json оболочки). Когда
+// он задан, маршрут работает, только пока в списке есть клиент Albion.
+var albionGamesFile string
+
+func albionSelected(file string) bool {
+	if file == "" {
+		return true
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	var list struct {
+		Executables []string `json:"executables"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return false
+	}
+	for _, exe := range list.Executables {
+		name := exe[strings.LastIndexAny(exe, `\/`)+1:]
+		for _, client := range albion.ClientExecutables() {
+			if strings.EqualFold(name, client) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // albionRunning возвращает запущенные процессы клиента; заданные вручную exe

@@ -37,7 +37,6 @@ const PHRASES: [RegExp, Say][] = [
   [/^QUIC заблокирован/, (a) => `${serviceOf(a("sni")) || "Видео"}: идёт по TCP`],
   [/^маршрут по умолчанию: стороннего VPN нет/, () => "Сторонний VPN не найден"],
   [/^восстановлен профиль обхода Telegram/, () => "Telegram: способ обхода восстановлен"],
-  [/^маршрут Albion включён/, () => "Albion: ждём запуск игры"],
   [/^Запуск: .*движок готов через (\d+) мс/, (_a, found) => `Обход запущен за ${(Number(found[1]) / 1000).toFixed(1).replace(".", ",")} с`],
   [/^стратегия по группе \(ротация\)/, () => ""],
   [/^стратегия по группе/, (a) => `Обход${service(a("группа"))} подобран`],
@@ -135,6 +134,16 @@ export function phrases(lines: Line[], limit: number): string[] {
     for (const text of said(lines[i]).reverse()) if (!found.includes(text)) found.push(text);
   }
   return found.reverse();
+}
+
+// What the game filter is waiting for, from the games the user added and the programs running now.
+export function gameEvents(executables: string[], running: string[], round: number): Said[] {
+  const live = new Set(running.map((path) => path.toLowerCase()));
+  return executables.map((path) => {
+    const name = path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1).replace(/\.exe$/i, "");
+    const text = live.has(path.toLowerCase()) ? `Игра запущена: ${name}` : `Ждём запуск: ${name}`;
+    return { key: `game|${round}|${text}`, text };
+  });
 }
 
 // Every phrase of the journal in order, each tied to the event it came from: the feed shows an event once.
