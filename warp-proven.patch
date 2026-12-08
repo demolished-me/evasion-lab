@@ -1,0 +1,342 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 51a9bb9..f00a462 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -22,6 +22,10 @@
+   стартует только после того, как рабочий адрес найден (обычно 1–3 секунды).
+ - **Превью YouTube появляются быстрее.** Запомненный рабочий адрес превью тоже переживает
+   обновление, а на первом запуске адреса проверяются одновременно, а не по очереди.
++- **Instagram и Threads не теряют запасной маршрут после обновления.** Устройства WARP и
++  найденные рабочие порт и маскировка переживают обновление. Пара «маскировка + адрес»,
++  с которой WARP поднялся у одного туннеля (например, у голоса Discord), сразу пробуется
++  остальными (резерв Instagram/Threads, звонки, игры) вместо полного перебора портов.
+ 
+ ## Большое обновление: только выбранные сервисы, локальный обход, WARP по списку
+ 
+diff --git a/cmd/evasion/albion_warp.go b/cmd/evasion/albion_warp.go
+index 8b6aafc..0fa65f0 100644
+--- a/cmd/evasion/albion_warp.go
++++ b/cmd/evasion/albion_warp.go
+@@ -2,12 +2,15 @@ package main
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"log/slog"
+ 	"net/netip"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/fitting-1c/evasion/internal/albion"
+ 	"github.com/fitting-1c/evasion/internal/iplist"
+@@ -71,21 +74,116 @@ func openAlbionWARP(ctx context.Context, dir string, logger *slog.Logger) (*tunn
+ 	return openUDPWARP(ctx, dir, albionWARPStateFile, albionWARPProfileFile, logger)
+ }
+ 
++// warpProvenFile — маскировка и адрес, с которыми WARP последним поднялся у
++// любого из туннелей (голос, резерв Instagram, игра). Провайдер режет WARP
++// одинаково для всех, поэтому остальные туннели начинают с проверенной пары,
++// а не перебирают заново все маскировки и порты.
++const (
++	warpProvenFile = "warp-proven.json"
++	warpProvenKeep = 7 * 24 * time.Hour
++)
++
++type warpProven struct {
++	Profile  string    `json:"profile"`
++	Endpoint string    `json:"endpoint"`
++	At       time.Time `json:"at"`
++}
++
++func loadWARPProven(dir string) (warpProven, bool) {
++	var v warpProven
++	data, err := os.ReadFile(filepath.Join(dir, warpProvenFile))
++	if err != nil || json.Unmarshal(data, &v) != nil || time.Since(v.At) > warpProvenKeep {
++		return warpProven{}, false
++	}
++	// Только готовый адрес Cloudflare «IP:порт»: файл состояния не должен
++	// увести туннель на посторонний узел.
++	ap, err := netip.ParseAddrPort(v.Endpoint)
++	if err != nil || !warpEndpointAddr(ap.Addr()) {
++		return warpProven{}, false
++	}
++	return v, true
++}
++
++func saveWARPProven(dir, profile, endpoint string) {
++	if data, err := json.Marshal(warpProven{Profile: profile, Endpoint: endpoint, At: time.Now().UTC()}); err == nil {
++		_ = os.WriteFile(filepath.Join(dir, warpProvenFile), data, 0o600)
++	}
++}
++
++// warpEndpointNets — сети, в которых Cloudflare держит узлы WARP.
++var warpEndpointNets = []netip.Prefix{
++	netip.MustParsePrefix("162.159.192.0/22"),
++	netip.MustParsePrefix("188.114.96.0/22"),
++}
++
++func warpEndpointAddr(addr netip.Addr) bool {
++	for _, n := range warpEndpointNets {
++		if n.Contains(addr) {
++			return true
++		}
++	}
++	return false
++}
++
++// warpPlan выдаёт попытки подъёма по порядку. Перед каждой маскировкой из
++// списка проверяется пара, с которой WARP только что поднялся у другого
++// туннеля: она могла появиться, пока этот туннель перебирал свои.
++type warpPlan struct {
++	dir      string
++	profiles []tunnel.Obfuscation
++	tried    map[string]bool
++}
++
++func newWARPPlan(dir, profileFile string) *warpPlan {
++	return &warpPlan{dir: dir, profiles: warpUDPProfiles(dir, profileFile), tried: map[string]bool{}}
++}
++
++// next возвращает маскировку и, для проверенной пары, единственный адрес
++// (пустая строка — обычный перебор портов).
++func (p *warpPlan) next() (obfs tunnel.Obfuscation, only string, ok bool) {
++	if proven, found := loadWARPProven(p.dir); found {
++		if key := proven.Profile + "|" + proven.Endpoint; !p.tried[key] {
++			p.tried[key] = true
++			for _, candidate := range append([]tunnel.Obfuscation{{}}, tunnel.WARPObfuscationProfiles...) {
++				if obfuscationLabel(candidate) == proven.Profile {
++					return candidate, proven.Endpoint, true
++				}
++			}
++		}
++	}
++	if len(p.profiles) == 0 {
++		return tunnel.Obfuscation{}, "", false
++	}
++	obfs, p.profiles = p.profiles[0], p.profiles[1:]
++	return obfs, "", true
++}
++
+ // openUDPWARP поднимает WARP для UDP одного приложения: stateFile — его
+ // устройство WARP, profileFile — маскировка, с которой туннель встал в прошлый
+ // раз.
+ func openUDPWARP(ctx context.Context, dir, stateFile, profileFile string, logger *slog.Logger) (*tunnel.Tunnel, error) {
+ 	lastErr := errors.New("туннель WARP не поднялся")
+-	for _, obfs := range warpUDPProfiles(dir, profileFile) {
+-		tn, err := openWARPTunnelFile(ctx, dir, stateFile, warpPortWait, warpReserveBatch, obfs, true, logger)
++	var failed []string
++	plan := newWARPPlan(dir, profileFile)
++	for {
++		obfs, only, ok := plan.next()
++		if !ok {
++			break
++		}
++		tn, err := openWARPTunnelFile(ctx, dir, stateFile, warpPortWait, warpReserveBatch, obfs, only, true, logger)
+ 		if err == nil {
+ 			_ = os.WriteFile(filepath.Join(dir, profileFile), []byte(obfuscationLabel(obfs)), 0o600)
++			saveWARPProven(dir, obfuscationLabel(obfs), tn.Endpoint())
+ 			return tn, nil
+ 		}
+-		lastErr = err
+ 		if ctx.Err() != nil || errors.Is(err, errWARPRegister) {
+-			break
++			return nil, err
++		}
++		// Проверенная пара — быстрая проба; итог определяет полный перебор.
++		if only == "" {
++			lastErr = err
++			failed = append(failed, obfuscationLabel(obfs))
+ 		}
+ 	}
+-	return nil, lastErr
++	return nil, fmt.Errorf("%w (маскировки: %s)", lastErr, strings.Join(failed, ", "))
+ }
+diff --git a/cmd/evasion/albion_warp_tunnel.go b/cmd/evasion/albion_warp_tunnel.go
+index 39a9c2c..ac90958 100644
+--- a/cmd/evasion/albion_warp_tunnel.go
++++ b/cmd/evasion/albion_warp_tunnel.go
+@@ -65,7 +65,7 @@ func warpAccountFor(ctx context.Context, path, stateFile string, logger *slog.Lo
+ 	return acc, nil
+ }
+ 
+-func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait time.Duration, parallelBatch int, obfs tunnel.Obfuscation, verifyUDP bool, logger *slog.Logger) (*tunnel.Tunnel, error) {
++func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait time.Duration, parallelBatch int, obfs tunnel.Obfuscation, only string, verifyUDP bool, logger *slog.Logger) (*tunnel.Tunnel, error) {
+ 	path := filepath.Join(dir, stateFile)
+ 	acc, err := warpAccountFor(ctx, path, stateFile, logger)
+ 	if err != nil {
+@@ -74,11 +74,19 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
+ 	started := time.Now()
+ 	quiet := slog.New(slog.DiscardHandler)
+ 	opts := tunnel.Options{Account: acc, Logger: quiet, Obfuscation: obfs, VerifyUDP: verifyUDP}
+-	ports := warpPorts(acc.PeerEndpoint)
+-	logger.Info(warpOwner(stateFile)+": перебор портов WARP", "портов", len(ports), "параллельно", max(1, parallelBatch), "пир", acc.PeerEndpoint)
+-	tn, err := tunnel.OpenWithFallbackParallel(ctx, opts, ports, portWait, parallelBatch)
+-	if err != nil {
+-		return nil, fmt.Errorf("провайдер не пропускает WARP ни на одном порту: %w", err)
++	var tn *tunnel.Tunnel
++	if only != "" {
++		// Пара, с которой WARP уже поднялся у другого туннеля этой программы.
++		logger.Info(warpOwner(stateFile)+": WARP пробуется на проверенном адресе", "пир", only, "маскировка", obfuscationLabel(obfs))
++		if tn, err = tunnel.OpenWithFallbackEndpoints(ctx, opts, []string{only}, portWait, 1); err != nil {
++			return nil, fmt.Errorf("проверенный адрес WARP не ответил: %w", err)
++		}
++	} else {
++		ports := warpPorts(acc.PeerEndpoint)
++		logger.Info(warpOwner(stateFile)+": перебор портов WARP", "портов", len(ports), "параллельно", max(1, parallelBatch), "пир", acc.PeerEndpoint, "маскировка", obfuscationLabel(obfs))
++		if tn, err = tunnel.OpenWithFallbackParallel(ctx, opts, ports, portWait, parallelBatch); err != nil {
++			return nil, fmt.Errorf("провайдер не пропускает WARP ни на одном порту: %w", err)
++		}
+ 	}
+ 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+ 	conn, err := tn.DialContext(pctx, "tcp", warpProbeAddr)
+diff --git a/cmd/evasion/warp_proven_test.go b/cmd/evasion/warp_proven_test.go
+new file mode 100644
+index 0000000..e27ee19
+--- /dev/null
++++ b/cmd/evasion/warp_proven_test.go
+@@ -0,0 +1,81 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func planLabels(p *warpPlan) (labels, only []string) {
++	for {
++		obfs, endpoint, ok := p.next()
++		if !ok {
++			return labels, only
++		}
++		labels = append(labels, obfuscationLabel(obfs))
++		only = append(only, endpoint)
++	}
++}
++
++func TestWARPPlanWithoutProvenPairKeepsUsualOrder(t *testing.T) {
++	labels, only := planLabels(newWARPPlan(t.TempDir(), "profile"))
++	want := []string{"нет", "junk", "quic-ya", "dns-vk", "quic-vk-heavy"}
++	if len(labels) != len(want) {
++		t.Fatalf("порядок %v", labels)
++	}
++	for i := range want {
++		if labels[i] != want[i] || only[i] != "" {
++			t.Fatalf("порядок %v адреса %v", labels, only)
++		}
++	}
++}
++
++// Пара, с которой WARP поднялся у другого туннеля, пробуется первой и один раз.
++func TestWARPPlanStartsWithProvenPair(t *testing.T) {
++	dir := t.TempDir()
++	saveWARPProven(dir, "quic-ya", "162.159.192.1:1701")
++	labels, only := planLabels(newWARPPlan(dir, "profile"))
++	if len(labels) != 6 || labels[0] != "quic-ya" || only[0] != "162.159.192.1:1701" || labels[1] != "нет" || only[1] != "" {
++		t.Fatalf("порядок %v адреса %v", labels, only)
++	}
++}
++
++// Пара появилась, пока туннель перебирал свои маскировки: следующая попытка — она.
++func TestWARPPlanPicksUpPairProvenMeanwhile(t *testing.T) {
++	dir := t.TempDir()
++	p := newWARPPlan(dir, "profile")
++	if obfs, only, _ := p.next(); obfuscationLabel(obfs) != "нет" || only != "" {
++		t.Fatal("первая попытка не обычный перебор")
++	}
++	saveWARPProven(dir, "quic-ya", "162.159.192.1:1701")
++	if obfs, only, _ := p.next(); obfuscationLabel(obfs) != "quic-ya" || only != "162.159.192.1:1701" {
++		t.Fatalf("проверенная пара не взята: %s %s", obfuscationLabel(obfs), only)
++	}
++	if obfs, only, _ := p.next(); obfuscationLabel(obfs) != "junk" || only != "" {
++		t.Fatal("после проверенной пары перебор не продолжился")
++	}
++}
++
++func TestWARPProvenRejectsForeignStaleAndBrokenRecords(t *testing.T) {
++	dir := t.TempDir()
++	path := filepath.Join(dir, warpProvenFile)
++	stamp := time.Now().UTC().Format(time.RFC3339)
++	for name, body := range map[string]string{
++		"чужой адрес": `{"profile":"junk","endpoint":"10.0.0.1:2408","at":"` + stamp + `"}`,
++		"имя узла":    `{"profile":"junk","endpoint":"example.com:2408","at":"` + stamp + `"}`,
++		"устарел":     `{"profile":"junk","endpoint":"162.159.192.1:2408","at":"2020-01-01T00:00:00Z"}`,
++		"не JSON":     `junk`,
++	} {
++		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
++			t.Fatal(err)
++		}
++		if _, ok := loadWARPProven(dir); ok {
++			t.Errorf("%s: запись принята", name)
++		}
++	}
++	saveWARPProven(dir, "junk", "188.114.97.1:500")
++	if v, ok := loadWARPProven(dir); !ok || v.Profile != "junk" || v.Endpoint != "188.114.97.1:500" {
++		t.Fatalf("годная запись не прочитана: %+v", v)
++	}
++}
+diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
+index 099b0e1..ef9a8a3 100644
+--- a/internal/tunnel/tunnel.go
++++ b/internal/tunnel/tunnel.go
+@@ -704,7 +704,15 @@ func resolveEndpoint(endpoint string) (string, error) {
+ 	defer cancel()
+ 	ips, err := resolver.LookupIPAddr(ctx, host)
+ 	if err == nil && len(ips) > 0 {
+-		return net.JoinHostPort(ips[0].IP.String(), port), nil
++		// IPv4 первым: на машине без IPv6 адрес v6 не ответил бы ни на одном порту.
++		pick := ips[0].IP
++		for _, ip := range ips {
++			if ip.IP.To4() != nil {
++				pick = ip.IP
++				break
++			}
++		}
++		return net.JoinHostPort(pick.String(), port), nil
+ 	}
+ 	// Fallback: известный IP WARP endpoint. Актуален, пока Cloudflare не
+ 	// переназначит сервис — за годы существования WARP не менялся.
+diff --git a/ui/fresh_start.go b/ui/fresh_start.go
+index d04d8e5..c5d0107 100644
+--- a/ui/fresh_start.go
++++ b/ui/fresh_start.go
+@@ -22,7 +22,20 @@ const installedVersionFile = "installed-version"
+ 
+ // freshStateKeep — файлы state\, которые переживают обновление.
+ var freshStateKeep = map[string]bool{
+-	"warp-albion.json": true,
++	// Устройства WARP и то, с какой маскировкой и на каком адресе туннель
++	// поднимался: без этого после обновления голос Discord, звонки Telegram и
++	// резерв Instagram/Threads заново регистрируются и перебирают все порты.
++	"warp-albion.json":           true,
++	"albion-warp-profile":        true,
++	"warp-discord-voice.json":    true,
++	"warp-discord-voice-2.json":  true,
++	"discord-voice-warp-profile": true,
++	"warp-meta.json":             true,
++	"warp-meta-profile":          true,
++	"warp-meta-hosts.json":       true,
++	"warp-telegram.json":         true,
++	"warp-telegram-obfs.json":    true,
++	"warp-proven.json":           true,
+ 	// Рабочие адреса Discord и превью YouTube: без них после обновления клиент
+ 	// Discord уходит на замороженный адрес и виснет на проверке обновлений, а
+ 	// превью пусты, пока адрес не подобран заново.
+diff --git a/ui/fresh_start_test.go b/ui/fresh_start_test.go
+index 7878051..ac5bfb9 100644
+--- a/ui/fresh_start_test.go
++++ b/ui/fresh_start_test.go
+@@ -20,7 +20,7 @@ func TestCleanDataAfterUpdateKeepsSettings(t *testing.T) {
+ 	}
+ 	keep := []string{"launch-settings.json", "game-filter.json", "telegram-proxy.json", customIPsFile, "reports/settings.json", "reports/outbox/1.json",
+ 		"Evasion.exe", "Evasion.exe.old", ".evasion-update-1234/ready",
+-		"runtime/WinDivert.dll", "state/warp-albion.json", "state/discord-addr.json", "state/youtube-image-addr.json", "state/system.json", "state/engine.lock.guard"}
++		"runtime/WinDivert.dll", "state/warp-albion.json", "state/discord-addr.json", "state/warp-meta.json", "state/warp-meta-profile", "state/warp-meta-hosts.json", "state/warp-discord-voice.json", "state/warp-telegram.json", "state/warp-proven.json", "state/youtube-image-addr.json", "state/system.json", "state/engine.lock.guard"}
+ 	gone := []string{"state/rotation.json", "state/events.jsonl", "state/youtube-known-good.json", "state/warp-hosts.json", "state/warp.json", "game-route.dat", "runtime/xray.exe",
+ 		"telegram-routes-abc.json", "youtube-profile-abc.json", "crash.log", "session.json", "game-runtime/state/gamefilter.json", "config.json", "icon.png", "telegram-disconnects.jsonl", "runtime/evasion.exe", "runtime/old-tool/bin/tool.exe"}
+ 	for _, f := range append(append([]string{}, keep...), gone...) {
