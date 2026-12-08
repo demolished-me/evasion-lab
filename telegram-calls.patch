@@ -1,0 +1,3322 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ead4f1c..2223dcf 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,83 +3,136 @@
+ Верхняя запись становится описанием релиза, если её обновили вместе с кодом
+ (см. `.github/workflows/release.yml`).
+ 
+-## Только выбранные сервисы: локальный обход, WARP по списку, защита от зависаний
++## Большое обновление: только выбранные сервисы, локальный обход, WARP по списку
+ 
+-Большое обновление. Evasion теперь работает только с сервисами, которые названы в
+-программе: Discord, YouTube, Telegram, Instagram, Threads и игры, которые вы сами добавили.
+-Всё остальное на компьютере он не изменяет.
++Evasion теперь работает только с сервисами, которые названы в программе: Discord, YouTube,
++Telegram, Instagram, Threads и игры, которые вы сами добавили. Всё остальное на компьютере
++он не изменяет. Ниже полный список изменений.
+ 
+ **Что изменится после обновления**
+ 
+ - **Убраны VLESS и общий WARP.** Подписка VLESS больше не принимается, сайты и программы
+-  не уводятся в туннель Cloudflare. Discord, YouTube и Telegram идут через локальный обход
+-  на этом компьютере, без сторонних серверов.
+-- **WARP остался только там, где без него не работает:** голос Discord, Instagram и
+-  Threads (запасной путь, если локальный обход не помог) и игры из вашего списка.
+-- **Звонки Telegram через WARP убраны** вместе с общим WARP; сообщения и медиа Telegram
+-  работают как раньше.
++  не уводятся в туннель Cloudflare. Discord, YouTube и сообщения Telegram идут через
++  локальный обход на этом компьютере, без сторонних серверов.
++- **WARP остался только там, где без него не работает:** голос Discord, звонки Telegram,
++  Instagram и Threads (запасной путь) и игры из вашего списка.
++- **Запасной маршрут Telegram через VLESS убран** вместе с VLESS. Сообщения, медиа и
++  звонки Telegram работают как раньше.
++- **Игровой обход без списка игр не запускается.** Если раньше он работал у вас «на всё»,
++  добавьте нужные игры на экране «Игры».
+ 
+-**Надёжность**
++**Надёжность движка**
+ 
+ - **Сторож зависания.** Если движок застрял на обработке пакета дольше 5 секунд, перехват
+   снимается и движок поднимается заново: интернет на компьютере не остаётся висеть.
+ - **Локальные адреса не перехватываются.** Соединения к этому компьютеру, домашней сети
+   и роутеру драйвер движку не отдаёт.
+ - **Чисто после сбоя.** Если движок завершился аварийно, Evasion сразу убирает свой
+-  сценарий прокси из настроек Windows. Чужие настройки прокси не изменяются.
++  сценарий прокси из настроек Windows. Чужие настройки прокси не изменяются и не удаляются.
++- **Системные процессы.** Игровой фильтр считает системными только процессы, названные
++  в его списке, а не всё подряд.
++- **Память под контролем.** Списки адресов Discord ограничены по размеру и не растут
++  бесконечно при долгой работе.
+ 
+-**Discord**
++**Discord: приложение и сайт**
+ 
+ - **Не виснет на «Checking for updates».** Discord запускается через локальный прокси
+-  Evasion; соединения без ответа обрываются, и клиент повторяет их другим способом обхода.
++  Evasion, если напрямую не отвечает модуль обновления.
++- **Зависшие соединения обрываются.** Соединение, которое получило от сервера только
++  служебные записи и замолчало, сбрасывается, и клиент повторяет его другим способом.
+ - **Адрес, который реально отдаёт данные.** Evasion проверяет адреса Discord настоящей
+-  загрузкой, запоминает рабочий и использует его сразу при следующем запуске.
+-- **Голос.** Голосовой канал идёт через WARP, только UDP на голосовые порты Discord.
+-  Второй туннель держится готовым; если сервер замолчал, поток открывается заново, затем
+-  голос переходит на запасной туннель.
+-- **Новые способы обхода:** разрез с перекрытием под видом vk.com и отправка рукопожатия
+-  двумя записями TLS для узлов, которые дважды не ответили.
++  загрузкой, сразу берёт первый рабочий, запоминает его и использует при следующем
++  запуске ещё до первого соединения клиента.
++- **Повтор при отказе проверки сертификата** и понятная запись в журнале, когда Discord
++  пошёл напрямую.
++- **Самопроверка честнее.** Добавлена контрольная проверка через Cloudflare: Evasion
++  отличает «Discord заблокирован» от «интернета нет вообще».
++- **Подбор способов не привязан к застывшему списку файлов Discord:** проверка идёт по
++  текущей версии клиента.
++- **Новые способы обхода:** разрез с перекрытием 568 байт под видом vk.com (второй в
++  ротации для сайта, соединения, CDN и обновлений) и отправка рукопожатия двумя записями
++  TLS для узлов, которые дважды не ответили.
++
++**Discord: голос**
++
++- **Голос через WARP.** Когда стороннего VPN нет, голосовой поток клиента идёт через
++  туннель Cloudflare. В туннель попадает только UDP на голосовые порты Discord.
++- **Запасной туннель.** Второй туннель держится готовым; если основной жив, а сервер
++  молчит, поток открывается заново, затем голос переходит на запасной.
++- **Со сторонним VPN голос идёт через него,** туннель Evasion не поднимается.
++- **Голосовой канал виден игровому фильтру правильно:** перехват голоса стоит ниже
++  игрового и ему не мешает.
++- **Подбор способа открытия голоса по ответам сервера.** Evasion следит за самим
++  медиапотоком и при тишине пробует другой способ.
++- **Определение внешнего адреса отвечается локально,** если сервер на него не отвечает.
++- **Служебное соединение голоса** идёт через тот же рабочий адрес, включая запасные
++  HTTPS-порты Cloudflare; живое голосовое соединение не рвётся, когда сообщению клиента
++  не нужен ответ.
+ 
+ **YouTube**
+ 
+ - **Не меняет рабочий способ из-за разового всплеска.** Способ признаётся ненадёжным,
+-  только если сбои повторяются два окна подряд.
+-- **Не застревает.** Если ни один способ не прошёл, перебор повторяется через 30 секунд.
+-- **Превью видео** подбираются отдельно от самого видео, рабочий адрес запоминается.
++  только если сбои повторяются два окна подряд; массовое переподключение браузера за
++  несколько секунд не учитывается.
++- **Пауза после смены настроек прокси.** Когда Evasion ставит или снимает свой сценарий
++  прокси, браузер переподключается; автоподбор в это время не делает выводов.
++- **Не застревает.** Если ни один способ не прошёл, перебор повторяется через 30 секунд,
++  а не через 10 минут.
++- **Превью видео** подбираются отдельным способом; рабочий адрес превью запоминается и
++  пробуется первым.
+ - **Новое:** способ с ложной контрольной суммой TCP и режим QUIC «Подделка» с возвратом
+-  к блокировке, если QUIC не открылся.
++  к блокировке QUIC, если он не открылся.
++
++**Telegram**
++
++- **Звонки через WARP сохранены:** в туннель идёт только UDP звонка Telegram, и только
++  когда звонок напрямую не отвечает.
++- **Статус на карточке сервиса.**
+ 
+ **Instagram и Threads**
+ 
+-- **Запасной путь через WARP** только для доменов Instagram и Threads. Пока в Windows
+-  включён чужой прокси, Evasion его не трогает и туннель не поднимает; убрали прокси —
+-  запасной путь включается сам, без перезапуска.
++- **Новый запасной путь через WARP** только для доменов Instagram и Threads; для
++  остальных сайтов сценарий прокси отдаёт прямое соединение.
++- **Чужой прокси не трогается.** Пока в Windows включён сторонний прокси, Evasion его
++  не меняет и туннель не поднимает; убрали прокси — запасной путь включается сам, без
++  перезапуска.
+ 
+ **Игры и Albion Online**
+ 
+-- **Только игры из списка.** Пустой список — игровой обход не запускается. Игра
+-  узнаётся по полному пути добавленного файла, а не по имени.
++- **Только игры из списка.** Пустой список — игровой обход не запускается.
++- **Игра узнаётся по полному пути** добавленного файла, а не по имени: программа с тем
++  же именем из другой папки обход не включит.
+ - **Выбор игры из запущенных программ** на экране «Игры».
+ - **Маршрут Albion** работает, только когда Albion добавлен в «Игры» и игровой фильтр
+   включён; выключили фильтр — маршрут снимается.
++- **Лента называет игры:** какие ожидаются и какие сейчас запущены.
+ 
+ **Сторонний VPN**
+ 
+-- **Виден на лету.** Evasion замечает включение и выключение VPN, в том числе работающего
+-  как прокси (Happ, v2rayN, Hiddify и похожие), пишет об этом в ленту и перестраивает
+-  обход без перезапуска. При включённом VPN Discord идёт через него.
++- **Виден на лету.** Evasion замечает включение и выключение VPN при работающем обходе,
++  пишет об этом в ленту и перестраивает обход без перезапуска; игровой маршрут Albion
++  при этом не рвётся.
++- **VPN в режиме прокси тоже определяется** (Happ, v2rayN, NekoRay, Hiddify и похожие):
++  вместо «VPN не найден» лента показывает включённый сторонний прокси и имя программы.
++- **При включённом VPN** Discord идёт через него, а YouTube проверяется и при сбоях
++  переключается между VPN и обходом Evasion.
+ 
+ **Интерфейс**
+ 
+ - **Выключатели сервисов.** На экране «Сервисы» Discord, YouTube, Instagram и WARP для
+-  голоса выключаются по отдельности; выключенный сервис Evasion не трогает. На карточках
+-  виден текущий статус.
+-- **Одна кнопка «Не работает».** Проверяет каждый сервис, показывает вердикт и собирает
+-  один файл отчёта с журналом.
+-- **Лента событий** показывает реальные события движка; журнал можно скопировать и сохранить.
++  голоса выключаются по отдельности; выключенный сервис Evasion не трогает.
++- **Живой статус** на карточках YouTube, Instagram и Telegram.
++- **Одна кнопка «Не работает».** Проверяет каждый сервис, показывает вердикт по каждому
++  и собирает один файл отчёта с журналом. Старые экраны проверки и экспорта убраны.
++- **Лента событий** строится из реальных событий движка; состояние VPN в ней видно
++  всегда, даже если оно определилось до открытия ленты.
++- **Журнал можно скопировать и сохранить** кнопками.
+ - **Кнопка «Удалить Evasion»** в настройках: останавливает движок, убирает автозапуск,
+-  драйвер, данные и саму программу.
+-- **После обновления** старый файл `Evasion.exe.old` удаляется сам.
++  службу драйвера, данные и саму программу.
++
++**Обновление**
++
++- **После успешного обновления** старый файл `Evasion.exe.old` удаляется сам.
+ 
+ ## Надёжнее звонки и переподключение Telegram, безопасные обновления
+ 
+diff --git a/cmd/evasion/albion_warp_tunnel.go b/cmd/evasion/albion_warp_tunnel.go
+index c16f3fa..39a9c2c 100644
+--- a/cmd/evasion/albion_warp_tunnel.go
++++ b/cmd/evasion/albion_warp_tunnel.go
+@@ -35,8 +35,9 @@ const warpReserveBatch = 8
+ // на регистрацию не влияет, поэтому перебор профилей при ней бесполезен.
+ var errWARPRegister = errors.New("регистрация")
+ 
+-func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait time.Duration, parallelBatch int, obfs tunnel.Obfuscation, verifyUDP bool, logger *slog.Logger) (*tunnel.Tunnel, error) {
+-	path := filepath.Join(dir, stateFile)
++// warpAccountFor возвращает учётную запись WARP из файла, а если её нет,
++// регистрирует устройство и сохраняет запись.
++func warpAccountFor(ctx context.Context, path, stateFile string, logger *slog.Logger) (*warp.Account, error) {
+ 	acc, err := loadWARPAccount(path)
+ 	if err != nil {
+ 		logger.Info(warpOwner(stateFile)+": WARP регистрация устройства")
+@@ -61,6 +62,15 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
+ 			return nil, err
+ 		}
+ 	}
++	return acc, nil
++}
++
++func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait time.Duration, parallelBatch int, obfs tunnel.Obfuscation, verifyUDP bool, logger *slog.Logger) (*tunnel.Tunnel, error) {
++	path := filepath.Join(dir, stateFile)
++	acc, err := warpAccountFor(ctx, path, stateFile, logger)
++	if err != nil {
++		return nil, err
++	}
+ 	started := time.Now()
+ 	quiet := slog.New(slog.DiscardHandler)
+ 	opts := tunnel.Options{Account: acc, Logger: quiet, Obfuscation: obfs, VerifyUDP: verifyUDP}
+@@ -166,6 +176,8 @@ func warpOwner(stateFile string) string {
+ 		return "голос Discord"
+ 	case metaWARPStateFile:
+ 		return "резерв Instagram"
++	case telegramCallWARPStateFile:
++		return "звонки Telegram"
+ 	}
+ 	return "маршрут Albion"
+ }
+diff --git a/cmd/evasion/telegram_call_desync.go b/cmd/evasion/telegram_call_desync.go
+index f17b20e..f04fe7b 100644
+--- a/cmd/evasion/telegram_call_desync.go
++++ b/cmd/evasion/telegram_call_desync.go
+@@ -188,7 +188,8 @@ func (e *telegramCallEngine) Classify(buf []byte, d packet.Dissection, payload [
+ 	dstIP := packetDstIP(buf, d)
+ 	dstPort := u.DstPort()
+ 	// LAN, оверлейные VPN (Radmin, Hamachi), CGNAT: провайдерского DPI на пути
+-	// нет, decoy туда бесполезны.
++	// нет, decoy туда бесполезны, а молчание таких P2P-кандидатов не повод
++	// поднимать резерв WARP.
+ 	if !isTelegramCallInternetTarget(dstIP) {
+ 		return tgCallNone
+ 	}
+@@ -291,7 +292,7 @@ func (e *telegramCallEngine) advanceFlow(srcIP netip.Addr, srcPort uint16, dstIP
+ 		e.legacyN++
+ 	}
+ 	e.lastStr = st.stage
+-	trigger := telegramCallUnansweredTrigger
++	trigger := telegramCallWARPTrigger
+ 	if kind == tgCallLegacy {
+ 		trigger = telegramReflectorBurst
+ 	}
+@@ -410,49 +411,3 @@ func buildSingleVoiceCover(pkt capture.Packet, sni string) (capture.Packet, bool
+ 	}
+ 	return capture.Packet{Data: cover, Dir: pkt.Dir, Reinject: pkt.Reinject}, true
+ }
+-
+-// telegramCallUnansweredTrigger — столько пакетов звонка без ответа, после
+-// которых поток считается неотвеченным (для диагностики и смены приёма).
+-const telegramCallUnansweredTrigger = 4
+-
+-// telegramCallDirectPrefixes — адреса, на которые decoy бесполезны:
+-// оверлейные VPN (Hamachi 25/8, Radmin VPN 26/8), CGNAT и Tailscale
+-// (100.64/10), fake-ip TUN прокси (198.18/15) и служебные диапазоны.
+-var telegramCallDirectPrefixes = mustParseCallPrefixes([]string{
+-	"0.0.0.0/8",
+-	"25.0.0.0/8",
+-	"26.0.0.0/8",
+-	"100.64.0.0/10",
+-	"192.0.0.0/24",
+-	"198.18.0.0/15",
+-	"240.0.0.0/4",
+-	"64:ff9b:1::/48",
+-})
+-
+-// isTelegramCallInternetTarget сообщает, идёт ли пакет звонка в обычный
+-// интернет (а не в LAN, оверлейный VPN или служебный диапазон).
+-func isTelegramCallInternetTarget(ip netip.Addr) bool {
+-	if !isGlobalRoutableUDP(ip) {
+-		return false
+-	}
+-	ip = ip.Unmap()
+-	for _, p := range telegramCallDirectPrefixes {
+-		if p.Contains(ip) {
+-			return false
+-		}
+-	}
+-	return true
+-}
+-
+-func isGlobalRoutableUDP(ip netip.Addr) bool {
+-	if !ip.IsValid() {
+-		return false
+-	}
+-	ip = ip.Unmap()
+-	return !ip.IsLoopback() &&
+-		!ip.IsPrivate() &&
+-		!ip.IsLinkLocalUnicast() &&
+-		!ip.IsLinkLocalMulticast() &&
+-		!ip.IsMulticast() &&
+-		!ip.IsUnspecified()
+-}
+diff --git a/cmd/evasion/telegram_call_hardening_test.go b/cmd/evasion/telegram_call_hardening_test.go
+index 984bbb0..a8aa8f0 100644
+--- a/cmd/evasion/telegram_call_hardening_test.go
++++ b/cmd/evasion/telegram_call_hardening_test.go
+@@ -1,24 +1,172 @@
+ package main
+ 
+ import (
++	"bytes"
++	"context"
++	"errors"
+ 	"log/slog"
++	"net"
++	"net/netip"
+ 	"testing"
+ 	"time"
+ 
+ 	"github.com/fitting-1c/evasion/internal/capture"
++	"github.com/fitting-1c/evasion/internal/core"
+ )
+ 
+-func TestTelegramDispatchSendsDecoysLocally(t *testing.T) {
++func TestTelegramDispatchRetriesWithoutAnotherHandshake(t *testing.T) {
++	fallback := newTelegramCallTunnel(t.Context(), nil, nil)
++	fallback.supported = true
++	type attempt struct {
++		deadline time.Time
++		profile  string
++		retry    bool
++	}
++	attempts := make(chan attempt, 2)
++	firstProfile, _ := fallback.warpAttempt()
++	fallback.openTunnel = func(ctx context.Context, _ map[string]struct{}) (tgUDPTunnel, error) {
++		deadline, _ := ctx.Deadline()
++		profile, retry := fallback.warpAttempt()
++		attempts <- attempt{deadline, profile.Name, retry}
++		if !retry {
++			<-ctx.Done()
++			return nil, ctx.Err()
++		}
++		return nil, errors.New("unavailable")
++	}
++	defer fallback.Close()
+ 	engine := newTelegramCallEngine(nil, newTelegramReflectorTracker())
+ 	pkt := buildUDPPacketIPv4(t, "91.108.16.100", 54321, 599, make([]byte, 32))
+-	sent := 0
++	before := time.Now()
+ 	for range telegramReflectorBurst {
+-		if _, ok := dispatchTelegramCall(pkt, engine, func(capture.Packet) error { sent++; return nil }, slog.New(slog.DiscardHandler)); !ok {
++		if _, ok := dispatchTelegramCall(pkt, engine, fallback, func(capture.Packet) error { return nil }, slog.New(slog.DiscardHandler)); !ok {
+ 			t.Fatal("legacy handshake did not dispatch")
+ 		}
+ 	}
+-	if sent < telegramReflectorBurst {
+-		t.Fatalf("sent %d packets, want at least the originals", sent)
++	select {
++	case first := <-attempts:
++		latest := before.Add(telegramCallWARPStartupBudget - telegramCallWARPStartupRetryWait)
++		if !first.deadline.After(before) || !first.deadline.Before(latest) {
++			t.Fatalf("first attempt deadline %v leaves no time for a second profile", first.deadline.Sub(before))
++		}
++	case <-time.After(time.Second):
++		t.Fatal("no initial activation")
++	}
++	select {
++	case retry := <-attempts:
++		if !retry.retry || retry.profile == firstProfile.Name {
++			t.Fatal("retry did not request a different profile and discovery order")
++		}
++		if !time.Now().Before(retry.deadline) || retry.deadline.Sub(before) >= 20*time.Second {
++			t.Fatalf("retry deadline %v is outside the call window", retry.deadline.Sub(before))
++		}
++	case <-time.After(telegramCallWARPStartupBudget):
++		t.Fatal("failed activation did not retry without another packet")
++	}
++}
++
++type fixedTelegramUDPTunnel struct {
++	fakeUDPTunnel
++	pc net.PacketConn
++}
++
++func (t *fixedTelegramUDPTunnel) ListenUDP(bool) (net.PacketConn, error) { return t.pc, nil }
++
++type stalledTelegramWrite struct {
++	*fakePacketConn
++	deadline time.Time
++}
++
++func (p *stalledTelegramWrite) SetWriteDeadline(deadline time.Time) error {
++	p.deadline = deadline
++	return nil
++}
++
++func (p *stalledTelegramWrite) WriteTo(_ []byte, _ net.Addr) (int, error) {
++	if p.deadline.IsZero() {
++		<-p.inCh
++	} else {
++		timer := time.NewTimer(time.Until(p.deadline))
++		defer timer.Stop()
++		select {
++		case <-timer.C:
++		case <-p.inCh:
++		}
++	}
++	return 0, context.DeadlineExceeded
++}
++
++func TestTelegramRelayStalledWriteReleasesUnrelatedUDP(t *testing.T) {
++	pc := &stalledTelegramWrite{fakePacketConn: newFakePacketConn()}
++	handle := newFakeTunnelHandle()
++	fallback := newTelegramCallTunnel(t.Context(), nil, nil)
++	fallback.supported = true
++	fallback.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) {
++		return &fixedTelegramUDPTunnel{pc: pc}, nil
++	}
++	fallback.openHandle = func(string) (tgTunnelConn, error) { return handle, nil }
++	defer fallback.Close()
++	fallback.NotifyUnanswered()
++	call := buildUDPPacketIPv4(t, "91.108.16.100", 54321, 599, make([]byte, 32))
++	other := buildUDPPacketIPv4(t, "8.8.4.4", 61000, 5000, []byte("unrelated UDP"))
++	handle.recvCh <- call
++	handle.recvCh <- other
++	for _, pkt := range []capture.Packet{call, other} {
++		select {
++		case got := <-handle.sendCh:
++			if !bytes.Equal(got.Data, pkt.Data) {
++				t.Fatal("direct pass-through changed the packet")
++			}
++		case <-time.After(700 * time.Millisecond):
++			t.Fatal("blocked WARP write held the capture loop")
++		}
++	}
++}
++
++type telegramReinjectionFailure struct {
++	*fakeTunnelHandle
++}
++
++func (h telegramReinjectionFailure) Send(pkt capture.Packet) error {
++	if pkt.Dir == core.DirectionInbound {
++		return errors.New("reinjection failed")
++	}
++	return h.fakeTunnelHandle.Send(pkt)
++}
++
++func TestTelegramRelayDoesNotCreditFailedReinjection(t *testing.T) {
++	pc := newFakePacketConn()
++	handle := telegramReinjectionFailure{newFakeTunnelHandle()}
++	fallback := newTelegramCallTunnel(t.Context(), nil, nil)
++	fallback.supported = true
++	fallback.profileSaved = ""
++	fallback.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) {
++		return &fixedTelegramUDPTunnel{pc: pc}, nil
++	}
++	fallback.openHandle = func(string) (tgTunnelConn, error) { return handle, nil }
++	defer fallback.Close()
++	fallback.NotifyUnanswered()
++	handle.recvCh <- buildUDPPacketIPv4(t, "91.108.16.100", 54321, 599, make([]byte, 32))
++	handle.recvCh <- buildUDPPacketIPv4(t, "8.8.4.4", 61000, 5000, []byte("other"))
++	select {
++	case <-handle.sendCh:
++	case <-time.After(time.Second):
++		t.Fatal("capture loop did not start")
++	}
++	pc.inCh <- struct {
++		data []byte
++		addr net.Addr
++	}{[]byte("relay reply"), net.UDPAddrFromAddrPort(netip.MustParseAddrPort("91.108.16.100:599"))}
++	deadline := time.Now().Add(time.Second)
++	for fallback.Stats().SendErrors == 0 && time.Now().Before(deadline) {
++		time.Sleep(time.Millisecond)
++	}
++	stats := fallback.Stats()
++	fallback.mu.Lock()
++	saved := fallback.profileSaved
++	fallback.mu.Unlock()
++	if stats.SendErrors != 1 || stats.Received != 0 || saved != "" {
++		t.Fatalf("failed reinjection credited as delivery: %+v, profile %q", stats, saved)
+ 	}
+ }
+ 
+@@ -41,7 +189,7 @@ func TestTelegramCallPreservesActiveNonReflectorTURN(t *testing.T) {
+ 		t.Fatal("TURN refresh did not match")
+ 	}
+ 	sibling := buildUDPPacketIPv4(t, "149.154.167.51", 54321, 3478, stunPayload(0x0001, 20))
+-	for range telegramCallUnansweredTrigger {
++	for range telegramCallWARPTrigger {
+ 		if _, ok := engine.BuildDecoys(sibling); !ok {
+ 			t.Fatal("same-socket probe did not match")
+ 		}
+@@ -50,3 +198,44 @@ func TestTelegramCallPreservesActiveNonReflectorTURN(t *testing.T) {
+ 		t.Fatal("same-socket probes would reroute the working direct TURN allocation")
+ 	}
+ }
++
++type telegramReaderRetirement struct {
++	*fakePacketConn
++	started chan struct{}
++	release chan struct{}
++}
++
++func (p *telegramReaderRetirement) ReadFrom(b []byte) (int, net.Addr, error) {
++	close(p.started)
++	n, addr, err := p.fakePacketConn.ReadFrom(b)
++	<-p.release
++	return n, addr, err
++}
++
++func TestTelegramRelayJoinsReadersBeforeSlotGoesIdle(t *testing.T) {
++	pc := &telegramReaderRetirement{fakePacketConn: newFakePacketConn(), started: make(chan struct{}), release: make(chan struct{})}
++	handle := newFakeTunnelHandle()
++	fallback := newTelegramCallTunnel(t.Context(), nil, nil)
++	fallback.supported = true
++	fallback.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) {
++		return &fixedTelegramUDPTunnel{pc: pc}, nil
++	}
++	fallback.openHandle = func(string) (tgTunnelConn, error) { return handle, nil }
++	defer fallback.Close()
++	defer close(pc.release)
++	fallback.NotifyUnanswered()
++	handle.recvCh <- buildUDPPacketIPv4(t, "91.108.16.100", 54321, 599, make([]byte, 32))
++	select {
++	case <-pc.started:
++	case <-time.After(time.Second):
++		t.Fatal("relay socket reader did not start")
++	}
++	_ = handle.Close()
++	deadline := time.Now().Add(time.Second)
++	for fallback.Stats().Sockets != 0 && time.Now().Before(deadline) {
++		time.Sleep(time.Millisecond)
++	}
++	if stats := fallback.Stats(); stats.Sockets != 0 || !stats.Active {
++		t.Fatalf("capture slot should stay active while its reader exits: %+v", stats)
++	}
++}
+diff --git a/cmd/evasion/telegram_call_tunnel.go b/cmd/evasion/telegram_call_tunnel.go
+new file mode 100644
+index 0000000..fcc9dd3
+--- /dev/null
++++ b/cmd/evasion/telegram_call_tunnel.go
+@@ -0,0 +1,1133 @@
++package main
++
++import (
++	"context"
++	"encoding/binary"
++	"encoding/json"
++	"fmt"
++	"log/slog"
++	"net"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/fitting-1c/evasion/internal/capture"
++	"github.com/fitting-1c/evasion/internal/core"
++	"github.com/fitting-1c/evasion/internal/packet"
++	"github.com/fitting-1c/evasion/internal/tunnel"
++)
++
++const (
++	// telegramCallTunnelFilter захватывает исходящий UDP только на время
++	// резервного звонка Telegram. Порты Steam и игр Valve (Dota 2, CS2:
++	// игровые серверы и реле SDR 27000-27200, P2P 4379-4380) исключены прямо в
++	// фильтре драйвера: их пакеты не идут через userspace и не получают
++	// задержку и рывки, пока звонок идёт через WARP.
++	telegramCallTunnelFilter         = "outbound and udp and udp.DstPort != 443 and udp.DstPort != 53 and " + telegramCallGamePortsExcluded + " and not loopback and not impostor"
++	telegramCallGamePortsExcluded    = "(udp.DstPort < 27000 or udp.DstPort > 27200) and udp.DstPort != 4379 and udp.DstPort != 4380"
++	telegramCallTunnelPriority       = 150
++	telegramCallWARPTrigger          = 4
++	telegramCallWARPRetry            = 30 * time.Second
++	telegramCallWARPStartupRetryWait = 3 * time.Second
++	telegramCallWARPStartupBudget    = 16 * time.Second
++	telegramCallWARPFirstAttempt     = 8 * time.Second
++	telegramCallWARPDemandAttempts   = 2
++	telegramCallWARPWriteWait        = 75 * time.Millisecond
++	telegramCallWARPDeadRetry        = 1 * time.Second
++	telegramCallWARPBadPeerTTL       = 10 * time.Minute
++	telegramCallWARPPortWait         = 1800 * time.Millisecond
++	telegramCallWARPBatch            = 10
++	telegramCallWARPStateFile        = "warp-telegram.json"
++	// telegramCallWARPObfsFile хранит профиль маскировки WireGuard, на котором
++	// звонок последний раз получил ответ: следующий звонок начнётся с него.
++	telegramCallWARPObfsFile        = "warp-telegram-obfs.json"
++	telegramCallWARPDeadPackets     = 8
++	telegramCallWARPDeadWindow      = 5 * time.Second
++	telegramCallWARPEarlyProbeAfter = 1 * time.Second
++	telegramCallSocketIdle          = 90 * time.Second
++	// telegramCallWARPIdle releases the capture of all outbound UDP once no call
++	// packet has been relayed for this long, so games and Discord voice stop
++	// passing through userspace after the call ends.
++	// Было 2 минуты: всё это время игры и голос Discord шли через userspace
++	// уже после конца звонка.
++	telegramCallWARPIdle       = 45 * time.Second
++	telegramCallWARPWatchEvery = 100 * time.Millisecond
++	telegramCallMaxSockets     = 64
++	telegramCallReportEvery    = 5 * time.Second
++	telegramCallProbeWait      = 900 * time.Millisecond
++	telegramCallExitInfoWait   = 6 * time.Second
++	telegramCallMaxTargets     = 12
++)
++
++// telegramCallDirectPrefixes — адреса, которые бессмысленно вести через WARP:
++// оверлейные VPN (Hamachi 25/8, Radmin VPN 26/8), CGNAT и Tailscale
++// (100.64/10), fake-ip TUN прокси (198.18/15) и служебные диапазоны. Telegram
++// предлагает их как P2P-кандидатов собеседника; из сети Cloudflare они
++// недостижимы, а напрямую (через адаптер VPN) могут работать.
++var telegramCallDirectPrefixes = mustParseCallPrefixes([]string{
++	"0.0.0.0/8",
++	"25.0.0.0/8",
++	"26.0.0.0/8",
++	"100.64.0.0/10",
++	"192.0.0.0/24",
++	"198.18.0.0/15",
++	"240.0.0.0/4",
++	"64:ff9b:1::/48",
++})
++
++// isTelegramCallInternetTarget сообщает, идёт ли пакет звонка в обычный
++// интернет (а не в LAN, оверлейный VPN или служебный диапазон): только такие
++// цели имеет смысл десинкать и вести через резерв WARP.
++func isTelegramCallInternetTarget(ip netip.Addr) bool {
++	if !isGlobalRoutableUDP(ip) {
++		return false
++	}
++	ip = ip.Unmap()
++	for _, p := range telegramCallDirectPrefixes {
++		if p.Contains(ip) {
++			return false
++		}
++	}
++	return true
++}
++
++// Необязательные возможности туннеля для диагностики звонка.
++type tgTunnelProber interface {
++	ProbeUDP(context.Context) error
++}
++
++type tgTunnelExitInfo interface {
++	ExitInfo(context.Context) (string, error)
++}
++
++type tgRelayProgress struct {
++	since   time.Time
++	pending int64
++	replies int64
++}
++
++type tgRelayHealth struct {
++	mu       sync.Mutex
++	progress tgRelayProgress
++	retired  atomic.Bool
++}
++
++func (h *tgRelayHealth) sent(now time.Time) {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if h.progress.pending == 0 {
++		h.progress.since = now
++	}
++	h.progress.pending++
++}
++
++// received отмечает ответ через туннель и возвращает общее число ответов.
++func (h *tgRelayHealth) received() int64 {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	h.progress = tgRelayProgress{replies: h.progress.replies + 1}
++	return h.progress.replies
++}
++
++func (h *tgRelayHealth) snapshot() tgRelayProgress {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	return h.progress
++}
++
++func (h *tgRelayHealth) finishGap(p tgRelayProgress, keep bool) bool {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if h.progress.replies != p.replies || h.progress.since != p.since {
++		return false
++	}
++	if keep {
++		h.progress = tgRelayProgress{replies: p.replies}
++	} else {
++		h.retired.Store(true)
++	}
++	return true
++}
++
++type tgTargetCount struct {
++	tx, rx int64
++}
++
++// tgTargetStats считает пакеты звонка по адресам назначения: по ним видно,
++// молчат все реле Telegram или только часть.
++type tgTargetStats struct {
++	mu    sync.Mutex
++	order []netip.AddrPort
++	byDst map[netip.AddrPort]*tgTargetCount
++}
++
++func (s *tgTargetStats) add(dst netip.AddrPort, tx, rx int64) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	c := s.byDst[dst]
++	if c == nil {
++		if len(s.order) >= telegramCallMaxTargets {
++			return
++		}
++		if s.byDst == nil {
++			s.byDst = make(map[netip.AddrPort]*tgTargetCount)
++		}
++		c = &tgTargetCount{}
++		s.byDst[dst] = c
++		s.order = append(s.order, dst)
++	}
++	c.tx += tx
++	c.rx += rx
++}
++
++func (s *tgTargetStats) String() string {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	var b strings.Builder
++	for i, dst := range s.order {
++		if i > 0 {
++			b.WriteByte(' ')
++		}
++		c := s.byDst[dst]
++		fmt.Fprintf(&b, "%s:%d/%d", dst, c.tx, c.rx)
++	}
++	return b.String()
++}
++
++type tgUDPTunnel interface {
++	ListenUDP(ipv6 bool) (net.PacketConn, error)
++	Endpoint() string
++	Close() error
++}
++
++type tgTunnelConn interface {
++	Recv() (capture.Packet, error)
++	Send(capture.Packet) error
++	ShutdownReceive() error
++	Close() error
++}
++
++type tgCallTunnelStats struct {
++	Active     bool
++	Opening    bool
++	Attempts   int
++	Failures   int
++	Peer       string
++	Sent       int64
++	Received   int64
++	SendErrors int64
++	Sockets    int
++}
++
++type tgLocalSocketKey struct {
++	ip   netip.Addr
++	port uint16
++}
++
++type tgSocketRelay struct {
++	key      tgLocalSocketKey
++	pc       net.PacketConn
++	mu       sync.Mutex
++	reinject any
++	lastUsed time.Time
++}
++
++// telegramCallTunnel transparently relays Telegram call UDP packets (STUN,
++// TURN, DTLS, and SRTP) through an in-process Cloudflare WARP tunnel when
++// local UDP DPI desync receives zero replies (ISP IP/UDP-level block).
++type telegramCallTunnel struct {
++	supported  bool
++	owner      telegramUDPOwner
++	logger     *slog.Logger
++	now        func() time.Time
++	openTunnel func(context.Context, map[string]struct{}) (tgUDPTunnel, error)
++	openHandle func(string) (tgTunnelConn, error)
++	idleAfter  time.Duration
++	watchEvery time.Duration
++
++	ctx    context.Context
++	cancel context.CancelFunc
++
++	mu             sync.Mutex
++	closed         bool
++	opening        bool
++	active         bool
++	attempts       int
++	failures       int
++	retryAt        time.Time
++	demandUntil    time.Time
++	demandAttempts int
++	demandID       uint64
++	retryTimer     *time.Timer
++	stopOpening    context.CancelFunc
++	peer           string
++	badPeers       map[string]time.Time
++	// profile — индекс текущего профиля маскировки в
++	// tunnel.WARPObfuscationProfiles, profileFails — сколько туннелей подряд
++	// умерло на маскировке без единого ответа.
++	profile      int
++	profileFails int
++	profileSaved string
++	stateDir     string
++	tn           tgUDPTunnel
++	handle       tgTunnelConn
++	sockets      map[tgLocalSocketKey]*tgSocketRelay
++
++	sendMu sync.Mutex
++	wg     sync.WaitGroup
++
++	sent       atomic.Int64
++	received   atomic.Int64
++	sendErrors atomic.Int64
++	lastRelay  atomic.Int64
++}
++
++func newTelegramCallTunnel(parent context.Context, owner telegramUDPOwner, logger *slog.Logger) *telegramCallTunnel {
++	if logger == nil {
++		logger = slog.New(slog.DiscardHandler)
++	}
++	ctx, cancel := context.WithCancel(parent)
++	t := &telegramCallTunnel{
++		supported:  telegramCallTunnelSupported,
++		owner:      owner,
++		logger:     logger,
++		now:        time.Now,
++		openHandle: openTelegramCallTunnelHandle,
++		idleAfter:  telegramCallWARPIdle,
++		watchEvery: telegramCallWARPWatchEvery,
++		ctx:        ctx,
++		cancel:     cancel,
++		badPeers:   make(map[string]time.Time),
++		sockets:    make(map[tgLocalSocketKey]*tgSocketRelay),
++		stateDir:   defaultStateDir,
++	}
++	if name := loadTelegramWARPProfile(t.stateDir); name != "" {
++		if _, idx, ok := tunnel.WARPObfuscationProfile(name); ok {
++			t.profile, t.profileSaved = idx, name
++		}
++	}
++	t.openTunnel = func(c context.Context, exclude map[string]struct{}) (tgUDPTunnel, error) {
++		obfuscation, retry := t.warpAttempt()
++		return openTelegramWARPTunnel(c, t.stateDir, telegramCallWARPPortWait, telegramCallWARPBatch, obfuscation, retry, exclude, logger)
++	}
++	return t
++}
++
++func (t *telegramCallTunnel) currentObfuscation() tunnel.Obfuscation {
++	profile, _ := t.warpAttempt()
++	return profile
++}
++
++func (t *telegramCallTunnel) warpAttempt() (tunnel.Obfuscation, bool) {
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	profiles := tunnel.WARPObfuscationProfiles
++	return profiles[t.profile%len(profiles)], t.demandAttempts > 1
++}
++
++// rotateProfileLocked переключает маскировку после туннеля, который поднялся
++// (или не поднялся), но не пропустил ни одного ответа. Так выглядит DPI,
++// распознающий WireGuard по началу потока: рукопожатие проходит, а через
++// секунду-две поток режется целиком, на любом адресе Cloudflare. Менять в
++// этом случае один только адрес пира бесполезно. Возвращает true, пока в
++// текущем круге остались неиспробованные профили.
++func (t *telegramCallTunnel) rotateProfileLocked(reason string) bool {
++	profiles := tunnel.WARPObfuscationProfiles
++	from := profiles[t.profile%len(profiles)].Name
++	t.profile = (t.profile + 1) % len(profiles)
++	t.profileFails++
++	to := profiles[t.profile].Name
++	untried := t.profileFails < len(profiles)
++	t.logger.Warn("звонок Telegram: провайдер режет WireGuard, смена маскировки WARP",
++		"было", from, "стало", to, "причина", reason, "неудач_подряд", t.profileFails)
++	if !untried && t.profileFails == len(profiles) {
++		t.logger.Warn("звонок Telegram: ни одна маскировка WARP не прошла DPI провайдера, перебор продолжится по кругу",
++			"профилей", len(profiles))
++	}
++	return untried
++}
++
++// markProfileGood запоминает маскировку, на которой через туннель пришёл
++// ответ, чтобы следующий звонок сразу начинался с неё.
++func (t *telegramCallTunnel) markProfileGood() {
++	t.mu.Lock()
++	profiles := tunnel.WARPObfuscationProfiles
++	name := profiles[t.profile%len(profiles)].Name
++	t.profileFails = 0
++	changed := name != t.profileSaved
++	if changed {
++		t.profileSaved = name
++	}
++	dir := t.stateDir
++	t.mu.Unlock()
++	if !changed {
++		return
++	}
++	t.logger.Info("звонок Telegram: маскировка WARP прошла, запомнена", "маскировка", name)
++	saveTelegramWARPProfile(dir, name)
++}
++
++type telegramWARPProfileState struct {
++	Profile string `json:"profile"`
++}
++
++func loadTelegramWARPProfile(dir string) string {
++	data, err := os.ReadFile(filepath.Join(dir, telegramCallWARPObfsFile))
++	if err != nil {
++		return ""
++	}
++	var st telegramWARPProfileState
++	if json.Unmarshal(data, &st) != nil {
++		return ""
++	}
++	return st.Profile
++}
++
++// saveTelegramWARPProfile пишет профиль только в уже существующий каталог
++// состояния: движок создаёт его при старте, а тесты не должны мусорить.
++func saveTelegramWARPProfile(dir, name string) {
++	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
++		return
++	}
++	data, err := json.Marshal(telegramWARPProfileState{Profile: name})
++	if err != nil {
++		return
++	}
++	_ = os.WriteFile(filepath.Join(dir, telegramCallWARPObfsFile), data, 0644)
++}
++
++// NotifyUnanswered starts the fallback WARP UDP relay once Telegram call
++// signaling packets go unanswered locally. Safe to call repeatedly.
++func (t *telegramCallTunnel) NotifyUnanswered() {
++	if !t.supported {
++		return
++	}
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	if t.closed || t.active || t.opening || t.ctx.Err() != nil {
++		return
++	}
++	now := t.now()
++	if !now.Before(t.demandUntil) {
++		t.clearDemandLocked()
++		t.demandUntil = now.Add(telegramCallWARPStartupBudget)
++	}
++	t.scheduleDemandLocked(now)
++}
++
++func (t *telegramCallTunnel) notifyDirectReply() {
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	t.clearDemandLocked()
++}
++
++func (t *telegramCallTunnel) clearDemandLocked() {
++	t.demandID++
++	t.demandUntil = time.Time{}
++	t.demandAttempts = 0
++	if t.retryTimer != nil {
++		t.retryTimer.Stop()
++		t.retryTimer = nil
++	}
++	if t.stopOpening != nil {
++		t.stopOpening()
++		t.stopOpening = nil
++	}
++}
++
++func (t *telegramCallTunnel) scheduleDemandLocked(now time.Time) {
++	if t.closed || t.active || t.opening || t.ctx.Err() != nil || t.demandAttempts >= telegramCallWARPDemandAttempts ||
++		!now.Before(t.demandUntil) || !t.retryAt.Before(t.demandUntil) {
++		return
++	}
++	id := t.demandID
++	if wait := t.retryAt.Sub(now); wait > 0 {
++		if t.retryTimer == nil {
++			var timer *time.Timer
++			timer = time.AfterFunc(wait, func() {
++				t.mu.Lock()
++				defer t.mu.Unlock()
++				if t.demandID == id && t.retryTimer == timer {
++					t.retryTimer = nil
++					t.scheduleDemandLocked(t.now())
++				}
++			})
++			t.retryTimer = timer
++		}
++		return
++	}
++	if t.retryTimer != nil {
++		t.retryTimer.Stop()
++		t.retryTimer = nil
++	}
++	t.opening = true
++	t.attempts++
++	t.demandAttempts++
++	budget := t.demandUntil.Sub(now)
++	if t.demandAttempts == 1 {
++		budget = min(budget, telegramCallWARPFirstAttempt)
++	}
++	ctx, cancel := context.WithTimeout(t.ctx, budget)
++	t.stopOpening = cancel
++	t.wg.Add(1)
++	go t.activate(ctx, cancel, id)
++}
++
++func (t *telegramCallTunnel) activeBadPeersLocked(now time.Time) map[string]struct{} {
++	if len(t.badPeers) == 0 {
++		return nil
++	}
++	var out map[string]struct{}
++	for ep, until := range t.badPeers {
++		if now.After(until) {
++			delete(t.badPeers, ep)
++			continue
++		}
++		if out == nil {
++			out = make(map[string]struct{}, len(t.badPeers))
++		}
++		out[ep] = struct{}{}
++	}
++	return out
++}
++
++func (t *telegramCallTunnel) openVerifiedTunnel(ctx context.Context, deprioritized map[string]struct{}) (tgUDPTunnel, error) {
++	var probeErr error
++	for attempt := range 2 {
++		if attempt == 1 {
++			var cancel context.CancelFunc
++			ctx, cancel = context.WithTimeout(ctx, telegramCallWARPStartupRetryWait)
++			defer cancel()
++		}
++		tn, err := t.openTunnel(ctx, deprioritized)
++		if err != nil {
++			return nil, err
++		}
++		prober, ok := tn.(tgTunnelProber)
++		if !ok {
++			return tn, nil
++		}
++		// The initial probe ran while candidates were still being selected.
++		probeErr = probeTelegramRelay(ctx, prober, telegramCallWARPPortWait)
++		if probeErr == nil {
++			return tn, nil
++		}
++		peer := tn.Endpoint()
++		_ = tn.Close()
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		t.logger.Warn("звонок Telegram: резерв WARP не прошёл повторную проверку UDP", "пир", peer, "err", probeErr)
++		if peer != "" {
++			t.mu.Lock()
++			t.badPeers[peer] = t.now().Add(telegramCallWARPBadPeerTTL)
++			t.mu.Unlock()
++			if deprioritized == nil {
++				deprioritized = make(map[string]struct{})
++			}
++			deprioritized[peer] = struct{}{}
++		}
++	}
++	return nil, fmt.Errorf("повторная проверка UDP перед звонком: %w", probeErr)
++}
++
++func (t *telegramCallTunnel) activate(ctx context.Context, cancel context.CancelFunc, demandID uint64) {
++	defer t.wg.Done()
++	defer cancel()
++
++	t.mu.Lock()
++	exclude := t.activeBadPeersLocked(t.now())
++	t.mu.Unlock()
++
++	t.logger.Info("звонок Telegram: запуск резервного UDP-туннеля WARP")
++	tn, err := t.openVerifiedTunnel(ctx, exclude)
++	if err != nil {
++		t.mu.Lock()
++		t.opening = false
++		retry := telegramCallWARPRetry
++		failed := !t.closed && t.ctx.Err() == nil && t.demandID == demandID
++		if failed {
++			t.failures++
++			// Ни один адрес не прошёл рукопожатие или проверку UDP с этой
++			// маскировкой: следующая попытка идёт с другой, и быстро, пока
++			// в круге остались неиспробованные.
++			if t.rotateProfileLocked("туннель не поднялся") {
++				retry = telegramCallWARPStartupRetryWait
++			}
++			t.retryAt = t.now().Add(retry)
++			t.scheduleDemandLocked(t.now())
++		}
++		t.mu.Unlock()
++		if failed {
++			t.logger.Warn("звонок Telegram: резервный UDP-туннель WARP не поднялся", "err", err, "повтор_через", retry.String())
++		}
++		return
++	}
++
++	t.mu.Lock()
++	if t.closed || ctx.Err() != nil {
++		t.opening = false
++		t.mu.Unlock()
++		_ = tn.Close()
++		return
++	}
++	t.mu.Unlock()
++
++	handle, err := t.openHandle(tn.Endpoint())
++	if err != nil {
++		_ = tn.Close()
++		t.mu.Lock()
++		t.opening = false
++		if !t.closed && t.demandID == demandID && ctx.Err() == nil {
++			t.failures++
++			t.retryAt = t.now().Add(telegramCallWARPRetry)
++			t.scheduleDemandLocked(t.now())
++		}
++		closed := t.closed
++		t.mu.Unlock()
++		if !closed && t.ctx.Err() == nil {
++			t.logger.Warn("звонок Telegram: резервный UDP-туннель WARP не поднялся", "err", err)
++		}
++		return
++	}
++
++	t.mu.Lock()
++	if t.closed || ctx.Err() != nil {
++		t.opening = false
++		t.mu.Unlock()
++		_ = handle.Close()
++		_ = tn.Close()
++		return
++	}
++	t.tn = tn
++	t.handle = handle
++	t.peer = tn.Endpoint()
++	t.active = true
++	t.opening = false
++	t.clearDemandLocked()
++	t.wg.Add(1)
++	t.mu.Unlock()
++
++	t.logger.Info("звонок Telegram: резервный UDP-туннель WARP активен", "пир", tn.Endpoint())
++	go t.serve(handle, tn)
++}
++
++func (t *telegramCallTunnel) serve(handle tgTunnelConn, tn tgUDPTunnel) {
++	defer t.wg.Done()
++
++	health := &tgRelayHealth{}
++	targets := &tgTargetStats{}
++	watchCtx, cancelWatch := context.WithCancel(t.ctx)
++	var readers sync.WaitGroup
++	watchDone := make(chan struct{})
++	t.markRelay()
++	go func() {
++		defer close(watchDone)
++		t.watchRelay(watchCtx, handle, tn, health, targets)
++	}()
++	defer func() {
++		cancelWatch()
++		<-watchDone
++		t.closeSockets()
++		readers.Wait()
++		_ = handle.Close()
++		_ = tn.Close()
++		t.mu.Lock()
++		t.handle, t.tn, t.active = nil, nil, false
++		t.mu.Unlock()
++	}()
++
++	sentBase, recvBase := t.sent.Load(), t.received.Load()
++	lastReport := t.now()
++	var reportedTx int64
++	report := func(msg string) {
++		tx, rx := t.sent.Load()-sentBase, t.received.Load()-recvBase
++		t.logger.Info(msg, "пир", tn.Endpoint(), "отправлено", tx, "получено", rx,
++			"цели_отпр/получ", targets.String())
++		reportedTx = tx
++		lastReport = t.now()
++	}
++	defer func() {
++		if t.sent.Load()-sentBase != reportedTx {
++			report("звонок Telegram через WARP: итог")
++		}
++	}()
++	t.wg.Add(1)
++	go t.logExitInfo(tn)
++
++	for {
++		pkt, err := handle.Recv()
++		if err != nil {
++			return
++		}
++		if health.retired.Load() {
++			// WinDivert can still return packets queued before ShutdownReceive.
++			t.sendPacket(handle, pkt)
++			continue
++		}
++		d, err := packet.Dissect(pkt.Data)
++		if err != nil {
++			t.sendPacket(handle, pkt)
++			continue
++		}
++		srcIP, srcPort, dstIP, dstPort, payload, ok := isTelegramTunnelPacket(d, pkt.Data, t.owner)
++		if !ok {
++			t.sendPacket(handle, pkt)
++			continue
++		}
++		relay := t.getOrCreateSocket(watchCtx, &readers, handle, tn, tgLocalSocketKey{ip: srcIP, port: srcPort}, pkt.Reinject, targets, health)
++		if relay == nil || health.retired.Load() {
++			t.sendPacket(handle, pkt)
++			continue
++		}
++		dstAP := netip.AddrPortFrom(dstIP, dstPort)
++		err = relay.pc.SetWriteDeadline(time.Now().Add(telegramCallWARPWriteWait))
++		var n int
++		if err == nil {
++			n, err = relay.pc.WriteTo(payload, net.UDPAddrFromAddrPort(dstAP))
++		}
++		if err != nil {
++			t.removeSocket(relay)
++			if n == 0 {
++				t.sendPacket(handle, pkt)
++			}
++			continue
++		}
++		health.sent(t.now())
++		t.sent.Add(1)
++		t.markRelay()
++		targets.add(dstAP, 1, 0)
++		if t.now().Sub(lastReport) >= telegramCallReportEvery {
++			report("звонок Telegram через WARP: сводка")
++		}
++	}
++}
++
++func (t *telegramCallTunnel) markRelay() { t.lastRelay.Store(t.now().UnixNano()) }
++
++// The watchdog keeps running when Recv blocks between call packets.
++func (t *telegramCallTunnel) watchRelay(ctx context.Context, handle tgTunnelConn, tn tgUDPTunnel, health *tgRelayHealth, targets *tgTargetStats) {
++	tick := time.NewTicker(t.watchEvery)
++	defer tick.Stop()
++	prober, canProbe := tn.(tgTunnelProber)
++	var lastReplies int64
++	checkedGap := false
++	diagnosis := "контрольный UDP не проверялся"
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case <-tick.C:
++		}
++		now := t.now()
++		idle := now.Sub(time.Unix(0, t.lastRelay.Load()))
++		if t.idleAfter > 0 && idle >= t.idleAfter {
++			health.retired.Store(true)
++			stopTelegramRelayCapture(handle)
++			t.logger.Info("звонок Telegram: звонок завершён, резервный UDP-туннель WARP снят",
++				"тишина", idle.Round(time.Second).String())
++			return
++		}
++
++		p := health.snapshot()
++		if p.replies != lastReplies {
++			lastReplies, checkedGap = p.replies, false
++			diagnosis = "контрольный UDP не проверялся"
++		}
++		if p.pending == 0 {
++			continue
++		}
++		silence := now.Sub(p.since)
++		oldEnough := silence >= telegramCallWARPDeadWindow
++		enoughPackets := p.pending >= telegramCallWARPDeadPackets
++		if canProbe && !checkedGap {
++			ready := oldEnough && enoughPackets
++			probeWait := telegramCallProbeWait
++			if p.replies == 0 {
++				// Even a short failed attempt must not leave a dead relay open
++				// until the next call sends packets.
++				ready = oldEnough || (enoughPackets && silence >= telegramCallWARPEarlyProbeAfter)
++				probeWait = telegramCallWARPPortWait
++			}
++			if !ready {
++				continue
++			}
++			err := probeTelegramRelay(ctx, prober, probeWait)
++			if ctx.Err() != nil {
++				return
++			}
++			checkedGap = true
++			if err == nil {
++				diagnosis = "контрольный UDP прошёл, ответа звонка нет"
++				if p.replies > 0 && health.finishGap(p, true) {
++					t.logger.Info("звонок Telegram: резерв WARP отвечает, ждём ответа звонка")
++				}
++				continue
++			}
++			diagnosis = "контрольный UDP без ответа"
++		} else if !oldEnough || !enoughPackets {
++			continue
++		}
++		if ctx.Err() != nil || !health.finishGap(p, false) {
++			continue
++		}
++		peer := tn.Endpoint()
++		t.mu.Lock()
++		if !t.closed {
++			now := t.now()
++			if peer != "" {
++				t.badPeers[peer] = now.Add(telegramCallWARPBadPeerTTL)
++			}
++			t.retryAt = now.Add(telegramCallWARPDeadRetry)
++			// Туннель прошёл проверку при подъёме, но ни разу не ответил и не
++			// пропустил контрольный UDP: поток режет DPI, а не конкретный пир.
++			if p.replies == 0 && canProbe && checkedGap && diagnosis == "контрольный UDP без ответа" {
++				t.rotateProfileLocked("туннель умер после рукопожатия")
++			}
++		}
++		t.mu.Unlock()
++		t.logger.Warn("звонок Telegram: резервный UDP-туннель WARP не отвечает, смена адреса",
++			"пир", peer, "тишина_мс", t.now().Sub(p.since).Milliseconds(),
++			"отправлено_без_ответа", p.pending, "получено_всего", p.replies,
++			"цели_отпр/получ", targets.String(), "повтор_через", telegramCallWARPDeadRetry.String(),
++			"диагноз", diagnosis)
++		stopTelegramRelayCapture(handle)
++		return
++	}
++}
++
++func stopTelegramRelayCapture(handle tgTunnelConn) {
++	if err := handle.ShutdownReceive(); err != nil {
++		_ = handle.Close()
++	}
++}
++
++func probeTelegramRelay(ctx context.Context, prober tgTunnelProber, wait time.Duration) error {
++	ctx, cancel := context.WithTimeout(ctx, wait)
++	defer cancel()
++	return prober.ProbeUDP(ctx)
++}
++
++func (t *telegramCallTunnel) logExitInfo(tn tgUDPTunnel) {
++	defer t.wg.Done()
++	src, ok := tn.(tgTunnelExitInfo)
++	if !ok {
++		return
++	}
++	ctx, cancel := context.WithTimeout(t.ctx, telegramCallExitInfoWait)
++	defer cancel()
++	info, err := src.ExitInfo(ctx)
++	if t.ctx.Err() != nil {
++		return
++	}
++	if err != nil {
++		t.logger.Info("звонок Telegram: выход WARP не определён", "пир", tn.Endpoint(), "err", err)
++		return
++	}
++	t.logger.Info("звонок Telegram: выход WARP", "пир", tn.Endpoint(), "узел", info)
++}
++
++func (t *telegramCallTunnel) getOrCreateSocket(ctx context.Context, readers *sync.WaitGroup, handle tgTunnelConn, tn tgUDPTunnel, key tgLocalSocketKey, reinject any, targets *tgTargetStats, health *tgRelayHealth) *tgSocketRelay {
++	now := t.now()
++	t.mu.Lock()
++	if t.closed {
++		t.mu.Unlock()
++		return nil
++	}
++	if relay, ok := t.sockets[key]; ok {
++		t.mu.Unlock()
++		relay.mu.Lock()
++		relay.reinject = reinject
++		relay.lastUsed = now
++		relay.mu.Unlock()
++		return relay
++	}
++	var evicted *tgSocketRelay
++	if len(t.sockets) >= telegramCallMaxSockets {
++		var oldestKey tgLocalSocketKey
++		var oldestTime time.Time
++		for k, s := range t.sockets {
++			s.mu.Lock()
++			lu := s.lastUsed
++			s.mu.Unlock()
++			if evicted == nil || lu.Before(oldestTime) {
++				oldestKey = k
++				oldestTime = lu
++				evicted = s
++			}
++		}
++		if evicted != nil {
++			delete(t.sockets, oldestKey)
++		}
++	}
++	t.mu.Unlock()
++
++	if evicted != nil {
++		_ = evicted.pc.Close()
++	}
++
++	pc, err := tn.ListenUDP(key.ip.Is6())
++	if err != nil {
++		return nil
++	}
++
++	relay := &tgSocketRelay{
++		key:      key,
++		pc:       pc,
++		reinject: reinject,
++		lastUsed: now,
++	}
++
++	t.mu.Lock()
++	if t.closed {
++		t.mu.Unlock()
++		_ = pc.Close()
++		return nil
++	}
++	if existing, ok := t.sockets[key]; ok {
++		t.mu.Unlock()
++		_ = pc.Close()
++		existing.mu.Lock()
++		existing.reinject = reinject
++		existing.lastUsed = now
++		existing.mu.Unlock()
++		return existing
++	}
++	t.sockets[key] = relay
++	readers.Add(1)
++	t.mu.Unlock()
++
++	go func() {
++		defer readers.Done()
++		t.readSocket(ctx, handle, relay, targets, health)
++	}()
++	return relay
++}
++
++func (t *telegramCallTunnel) readSocket(ctx context.Context, handle tgTunnelConn, relay *tgSocketRelay, targets *tgTargetStats, health *tgRelayHealth) {
++	defer t.removeSocket(relay)
++
++	buf := make([]byte, 65535)
++	dst := netip.AddrPortFrom(relay.key.ip, relay.key.port)
++	for {
++		_ = relay.pc.SetReadDeadline(time.Now().Add(telegramCallSocketIdle))
++		n, from, err := relay.pc.ReadFrom(buf)
++		if err != nil || ctx.Err() != nil || health.retired.Load() {
++			return
++		}
++		if n == 0 {
++			continue
++		}
++		src, ok := udpAddrToAddrPort(from)
++		if !ok {
++			continue
++		}
++		raw, ok := buildInboundUDPPacket(src, dst, buf[:n])
++		if !ok {
++			continue
++		}
++		relay.mu.Lock()
++		reinject := relay.reinject
++		relay.lastUsed = t.now()
++		relay.mu.Unlock()
++
++		if err := t.sendPacket(handle, capture.Packet{
++			Data:     raw,
++			Dir:      core.DirectionInbound,
++			Reinject: makeInboundReinject(reinject),
++		}); err != nil {
++			continue
++		}
++		if health.received() == 1 {
++			t.markProfileGood()
++		}
++		t.received.Add(1)
++		t.markRelay()
++		targets.add(src, 0, 1)
++	}
++}
++
++func (t *telegramCallTunnel) removeSocket(relay *tgSocketRelay) {
++	t.mu.Lock()
++	if cur, ok := t.sockets[relay.key]; ok && cur == relay {
++		delete(t.sockets, relay.key)
++	}
++	t.mu.Unlock()
++	_ = relay.pc.Close()
++}
++
++func (t *telegramCallTunnel) closeSockets() {
++	t.mu.Lock()
++	list := make([]*tgSocketRelay, 0, len(t.sockets))
++	for k, s := range t.sockets {
++		list = append(list, s)
++		delete(t.sockets, k)
++	}
++	t.mu.Unlock()
++	for _, s := range list {
++		_ = s.pc.Close()
++	}
++}
++
++func (t *telegramCallTunnel) sendPacket(handle tgTunnelConn, pkt capture.Packet) error {
++	t.sendMu.Lock()
++	err := handle.Send(pkt)
++	t.sendMu.Unlock()
++	if err != nil {
++		t.sendErrors.Add(1)
++	}
++	return err
++}
++
++func (t *telegramCallTunnel) Stats() tgCallTunnelStats {
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	return tgCallTunnelStats{
++		Active:     t.active,
++		Opening:    t.opening,
++		Attempts:   t.attempts,
++		Failures:   t.failures,
++		Peer:       t.peer,
++		Sent:       t.sent.Load(),
++		Received:   t.received.Load(),
++		SendErrors: t.sendErrors.Load(),
++		Sockets:    len(t.sockets),
++	}
++}
++
++func (t *telegramCallTunnel) Close() {
++	t.mu.Lock()
++	if t.closed {
++		t.mu.Unlock()
++		return
++	}
++	t.closed = true
++	t.clearDemandLocked()
++	handle := t.handle
++	tn := t.tn
++	t.mu.Unlock()
++
++	t.cancel()
++	if handle != nil {
++		if handle.ShutdownReceive() != nil {
++			_ = handle.Close()
++		}
++	}
++	t.closeSockets()
++	if tn != nil {
++		_ = tn.Close()
++	}
++	t.wg.Wait()
++}
++
++func isTelegramTunnelPacket(d packet.Dissection, buf []byte, owner telegramUDPOwner) (netip.Addr, uint16, netip.Addr, uint16, []byte, bool) {
++	if d.Protocol != packet.ProtoUDP || d.PayloadLen <= 0 || d.L4Off+8 > len(buf) {
++		return netip.Addr{}, 0, netip.Addr{}, 0, nil, false
++	}
++	srcPort := binary.BigEndian.Uint16(buf[d.L4Off:])
++	dstPort := binary.BigEndian.Uint16(buf[d.L4Off+2:])
++	if srcPort == 0 || dstPort == 0 || dstPort == 443 || dstPort == 53 {
++		return netip.Addr{}, 0, netip.Addr{}, 0, nil, false
++	}
++	srcIP := packetSrcIP(buf, d)
++	if !srcIP.IsValid() {
++		return netip.Addr{}, 0, netip.Addr{}, 0, nil, false
++	}
++	dstIP := packetDstIP(buf, d)
++	if !dstIP.IsValid() {
++		return netip.Addr{}, 0, netip.Addr{}, 0, nil, false
++	}
++	if !isTelegramCallInternetTarget(dstIP) {
++		return netip.Addr{}, 0, netip.Addr{}, 0, nil, false
++	}
++	if !isTelegramCallIP(dstIP) && (owner == nil || !owner.OwnsUDP(srcIP, srcPort)) {
++		return netip.Addr{}, 0, netip.Addr{}, 0, nil, false
++	}
++	payload := buf[d.PayloadOff : d.PayloadOff+d.PayloadLen]
++	return srcIP, srcPort, dstIP, dstPort, payload, true
++}
++
++func isGlobalRoutableUDP(ip netip.Addr) bool {
++	if !ip.IsValid() {
++		return false
++	}
++	ip = ip.Unmap()
++	return !ip.IsLoopback() &&
++		!ip.IsPrivate() &&
++		!ip.IsLinkLocalUnicast() &&
++		!ip.IsLinkLocalMulticast() &&
++		!ip.IsMulticast() &&
++		!ip.IsUnspecified()
++}
++
++func udpAddrToAddrPort(addr net.Addr) (netip.AddrPort, bool) {
++	u, ok := addr.(*net.UDPAddr)
++	if !ok || u == nil {
++		return netip.AddrPort{}, false
++	}
++	ap := u.AddrPort()
++	if !ap.IsValid() {
++		return netip.AddrPort{}, false
++	}
++	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true
++}
++
++func buildInboundUDPPacket(src, dst netip.AddrPort, payload []byte) ([]byte, bool) {
++	if !src.IsValid() || !dst.IsValid() {
++		return nil, false
++	}
++	srcIP := src.Addr().Unmap()
++	dstIP := dst.Addr().Unmap()
++	if srcIP.Is4() != dstIP.Is4() {
++		return nil, false
++	}
++	udpLen := 8 + len(payload)
++	if udpLen > 65535 {
++		return nil, false
++	}
++
++	var raw []byte
++	var udpOff int
++	if srcIP.Is4() {
++		totalLen := 20 + udpLen
++		if totalLen > 65535 {
++			return nil, false
++		}
++		raw = make([]byte, totalLen)
++		raw[0] = 0x45
++		binary.BigEndian.PutUint16(raw[2:4], uint16(totalLen))
++		raw[8] = 64
++		raw[9] = byte(packet.ProtoUDP)
++		s4 := srcIP.As4()
++		d4 := dstIP.As4()
++		copy(raw[12:16], s4[:])
++		copy(raw[16:20], d4[:])
++		udpOff = 20
++	} else {
++		raw = make([]byte, 40+udpLen)
++		raw[0] = 0x60
++		binary.BigEndian.PutUint16(raw[4:6], uint16(udpLen))
++		raw[6] = byte(packet.ProtoUDP)
++		raw[7] = 64
++		s16 := srcIP.As16()
++		d16 := dstIP.As16()
++		copy(raw[8:24], s16[:])
++		copy(raw[24:40], d16[:])
++		udpOff = 40
++	}
++
++	binary.BigEndian.PutUint16(raw[udpOff:udpOff+2], src.Port())
++	binary.BigEndian.PutUint16(raw[udpOff+2:udpOff+4], dst.Port())
++	binary.BigEndian.PutUint16(raw[udpOff+4:udpOff+6], uint16(udpLen))
++	copy(raw[udpOff+8:], payload)
++
++	d, err := packet.Dissect(raw)
++	if err != nil || !d.RecomputeChecksums(raw) {
++		return nil, false
++	}
++	return raw, true
++}
+diff --git a/cmd/evasion/telegram_call_tunnel_filter_windows_test.go b/cmd/evasion/telegram_call_tunnel_filter_windows_test.go
+new file mode 100644
+index 0000000..bd98bce
+--- /dev/null
++++ b/cmd/evasion/telegram_call_tunnel_filter_windows_test.go
+@@ -0,0 +1,85 @@
++//go:build windows
++
++package main
++
++import (
++	"net/netip"
++	"os"
++	"testing"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++func TestTelegramCallTunnelFilterRejectsInvalidPeers(t *testing.T) {
++	for _, peer := range []string{"", "warp.example:2408", "192.0.2.1:0", "[fe80::1%test]:2408", "[::]:2408"} {
++		if _, err := telegramCallTunnelFilterForPeer(peer); err == nil {
++			t.Errorf("filter accepted invalid peer %q", peer)
++		}
++	}
++}
++
++func TestNativeTelegramCallTunnelFilterLeavesPeerOutsideCapture(t *testing.T) {
++	path := os.Getenv("EVASION_WINDIVERT_TEST_DLL")
++	if path == "" {
++		t.Skip("set EVASION_WINDIVERT_TEST_DLL to exercise native filtering")
++	}
++	dll := windows.NewLazyDLL(path)
++	if err := dll.Load(); err != nil {
++		t.Fatal(err)
++	}
++	compile, eval := dll.NewProc("WinDivertHelperCompileFilter"), dll.NewProc("WinDivertHelperEvalFilter")
++	for _, tc := range []struct {
++		peer, source, otherHost, otherFamily string
++	}{
++		{"192.0.2.1:2408", "203.0.113.9:51000", "192.0.2.2:2408", "[2001:db8::1]:2408"},
++		{"[::ffff:192.0.2.1]:2408", "203.0.113.9:51000", "192.0.2.2:2408", "[2001:db8::1]:2408"},
++		{"[2001:db8::1]:2408", "[2001:db8::9]:51000", "[2001:db8::2]:2408", "192.0.2.1:2408"},
++	} {
++		t.Run(tc.peer, func(t *testing.T) {
++			filter, err := telegramCallTunnelFilterForPeer(tc.peer)
++			if err != nil {
++				t.Fatal(err)
++			}
++			native, err := windows.BytePtrFromString(filter)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if ok, _, callErr := compile.Call(uintptr(unsafe.Pointer(native)), 0, 0, 0, 0, 0); ok == 0 {
++				t.Fatalf("filter does not compile: %s: %v", filter, callErr)
++			}
++			peer := netip.MustParseAddrPort(tc.peer)
++			source := netip.MustParseAddrPort(tc.source)
++			foreign := netip.MustParseAddrPort(tc.otherFamily)
++			foreignSource := netip.MustParseAddrPort("[2001:db8::9]:51000")
++			if foreign.Addr().Is4() {
++				foreignSource = netip.MustParseAddrPort("203.0.113.9:51000")
++			}
++			for _, sample := range []struct {
++				src, dst netip.AddrPort
++				want     bool
++			}{
++				{source, peer, false},
++				{source, netip.AddrPortFrom(peer.Addr(), 2409), true},
++				{source, netip.MustParseAddrPort(tc.otherHost), true},
++				{foreignSource, foreign, true},
++				{source, netip.AddrPortFrom(peer.Addr(), 53), false},
++				{source, netip.AddrPortFrom(peer.Addr(), 443), false},
++			} {
++				raw, ok := buildInboundUDPPacket(sample.src, sample.dst, []byte("udp"))
++				if !ok {
++					t.Fatalf("invalid packet fixture: %s to %s", sample.src, sample.dst)
++				}
++				var addr [80]byte
++				addr[10] = 2 // Outbound
++				if sample.dst.Addr().Unmap().Is6() {
++					addr[10] |= 16
++				}
++				matched, _, _ := eval.Call(uintptr(unsafe.Pointer(native)), uintptr(unsafe.Pointer(&raw[0])), uintptr(len(raw)), uintptr(unsafe.Pointer(&addr[0])))
++				if (matched != 0) != sample.want {
++					t.Errorf("packet %s to %s matched=%t, want %t", sample.src, sample.dst, matched != 0, sample.want)
++				}
++			}
++		})
++	}
++}
+diff --git a/cmd/evasion/telegram_call_tunnel_other.go b/cmd/evasion/telegram_call_tunnel_other.go
+new file mode 100644
+index 0000000..393c614
+--- /dev/null
++++ b/cmd/evasion/telegram_call_tunnel_other.go
+@@ -0,0 +1,15 @@
++//go:build !windows
++
++package main
++
++import "errors"
++
++const telegramCallTunnelSupported = false
++
++func openTelegramCallTunnelHandle(_ string) (tgTunnelConn, error) {
++	return nil, errors.ErrUnsupported
++}
++
++func makeInboundReinject(reinject any) any {
++	return reinject
++}
+diff --git a/cmd/evasion/telegram_call_tunnel_test.go b/cmd/evasion/telegram_call_tunnel_test.go
+new file mode 100644
+index 0000000..e141401
+--- /dev/null
++++ b/cmd/evasion/telegram_call_tunnel_test.go
+@@ -0,0 +1,1027 @@
++package main
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"log/slog"
++	"net"
++	"net/netip"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/fitting-1c/evasion/internal/capture"
++	"github.com/fitting-1c/evasion/internal/core"
++	"github.com/fitting-1c/evasion/internal/packet"
++	"github.com/fitting-1c/evasion/internal/tunnel"
++)
++
++func TestBuildInboundUDPPacketIPv4AndIPv6(t *testing.T) {
++	payload := []byte("stun-response-payload")
++
++	raw4, ok := buildInboundUDPPacket(
++		netip.MustParseAddrPort("91.108.16.100:599"),
++		netip.MustParseAddrPort("192.168.1.50:54321"),
++		payload,
++	)
++	if !ok {
++		t.Fatal("buildInboundUDPPacket IPv4 failed")
++	}
++	d4, err := packet.Dissect(raw4)
++	if err != nil {
++		t.Fatalf("Dissect IPv4: %v", err)
++	}
++	if d4.Version != packet.Version4 || d4.Protocol != packet.ProtoUDP {
++		t.Fatalf("unexpected IPv4 dissection: v=%v proto=%v", d4.Version, d4.Protocol)
++	}
++	if got := raw4[d4.PayloadOff : d4.PayloadOff+d4.PayloadLen]; !bytes.Equal(got, payload) {
++		t.Fatalf("IPv4 payload mismatch: got %q, want %q", got, payload)
++	}
++	h4, _ := d4.IPv4(raw4)
++	if h4.Checksum() == 0 || h4.Checksum() != packet.IPv4HeaderChecksum(raw4[:20]) {
++		t.Fatalf("IPv4 header checksum invalid: got 0x%x, want 0x%x", h4.Checksum(), packet.IPv4HeaderChecksum(raw4[:20]))
++	}
++	u4, _ := d4.UDP(raw4)
++	if u4.Checksum() == 0 {
++		t.Fatal("IPv4 UDP checksum not computed")
++	}
++
++	raw6, ok := buildInboundUDPPacket(
++		netip.MustParseAddrPort("[2001:67c:4e8::1]:599"),
++		netip.MustParseAddrPort("[2001:db8::50]:54321"),
++		payload,
++	)
++	if !ok {
++		t.Fatal("buildInboundUDPPacket IPv6 failed")
++	}
++	d6, err := packet.Dissect(raw6)
++	if err != nil {
++		t.Fatalf("Dissect IPv6: %v", err)
++	}
++	if d6.Version != packet.Version6 || d6.Protocol != packet.ProtoUDP {
++		t.Fatalf("unexpected IPv6 dissection: v=%v proto=%v", d6.Version, d6.Protocol)
++	}
++	if got := raw6[d6.PayloadOff : d6.PayloadOff+d6.PayloadLen]; !bytes.Equal(got, payload) {
++		t.Fatalf("IPv6 payload mismatch: got %q, want %q", got, payload)
++	}
++	u6, _ := d6.UDP(raw6)
++	if u6.Checksum() == 0 {
++		t.Fatal("IPv6 UDP checksum not computed")
++	}
++}
++
++type fakeTunnelOwner struct {
++	ports map[string]bool
++}
++
++func (o fakeTunnelOwner) OwnsUDP(ip netip.Addr, port uint16) bool {
++	return o.ports[netip.AddrPortFrom(ip.Unmap(), port).String()]
++}
++
++func TestIsTelegramTunnelPacketFiltering(t *testing.T) {
++	owner := fakeTunnelOwner{
++		ports: map[string]bool{"192.168.1.50:54321": true},
++	}
++
++	cases := []struct {
++		name string
++		src  string
++		dst  string
++		want bool
++	}{
++		{"telegram CIDR", "192.168.1.50:40000", "91.108.16.100:599", true},
++		{"telegram owned P2P", "192.168.1.50:54321", "85.21.10.20:33445", true},
++		{"telegram owned QUIC 443 excluded", "192.168.1.50:54321", "91.108.16.100:443", false},
++		{"telegram owned DNS 53 excluded", "192.168.1.50:54321", "8.8.8.8:53", false},
++		{"telegram owned LAN excluded", "192.168.1.50:54321", "192.168.1.1:50000", false},
++		{"foreign app excluded", "192.168.1.50:40000", "85.21.10.20:33445", false},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			raw, ok := buildInboundUDPPacket(
++				netip.MustParseAddrPort(tc.src),
++				netip.MustParseAddrPort(tc.dst),
++				[]byte("hello"),
++			)
++			if !ok {
++				t.Fatal("build packet failed")
++			}
++			d, err := packet.Dissect(raw)
++			if err != nil {
++				t.Fatalf("Dissect: %v", err)
++			}
++			_, _, _, _, _, got := isTelegramTunnelPacket(d, raw, owner)
++			if got != tc.want {
++				t.Fatalf("isTelegramTunnelPacket(%s) = %v, want %v", tc.name, got, tc.want)
++			}
++		})
++	}
++}
++
++type fakePacketConn struct {
++	mu       sync.Mutex
++	closed   bool
++	writeErr error
++	written  []struct {
++		data []byte
++		addr net.Addr
++	}
++	inCh chan struct {
++		data []byte
++		addr net.Addr
++	}
++}
++
++func newFakePacketConn() *fakePacketConn {
++	return &fakePacketConn{
++		inCh: make(chan struct {
++			data []byte
++			addr net.Addr
++		}, 16),
++	}
++}
++
++func (f *fakePacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
++	item, ok := <-f.inCh
++	if !ok {
++		return 0, nil, net.ErrClosed
++	}
++	n := copy(p, item.data)
++	return n, item.addr, nil
++}
++
++func (f *fakePacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.closed {
++		return 0, net.ErrClosed
++	}
++	if f.writeErr != nil {
++		return 0, f.writeErr
++	}
++	cp := append([]byte(nil), p...)
++	f.written = append(f.written, struct {
++		data []byte
++		addr net.Addr
++	}{data: cp, addr: addr})
++	return len(p), nil
++}
++
++func (f *fakePacketConn) Close() error {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if !f.closed {
++		f.closed = true
++		close(f.inCh)
++	}
++	return nil
++}
++
++func (f *fakePacketConn) LocalAddr() net.Addr {
++	return &net.UDPAddr{IP: net.IPv4(172, 16, 0, 2), Port: 40000}
++}
++func (f *fakePacketConn) SetDeadline(time.Time) error      { return nil }
++func (f *fakePacketConn) SetReadDeadline(time.Time) error  { return nil }
++func (f *fakePacketConn) SetWriteDeadline(time.Time) error { return nil }
++
++type fakeUDPTunnel struct {
++	mu            sync.Mutex
++	conns         []*fakePacketConn
++	closed        bool
++	firstWriteErr error
++}
++
++func (f *fakeUDPTunnel) ListenUDP(bool) (net.PacketConn, error) {
++	pc := newFakePacketConn()
++	f.mu.Lock()
++	if len(f.conns) == 0 {
++		pc.writeErr = f.firstWriteErr
++	}
++	f.conns = append(f.conns, pc)
++	f.mu.Unlock()
++	return pc, nil
++}
++
++func (f *fakeUDPTunnel) Endpoint() string { return "162.159.192.1:2408" }
++func (f *fakeUDPTunnel) Close() error {
++	f.mu.Lock()
++	f.closed = true
++	f.mu.Unlock()
++	return nil
++}
++
++type fakeTunnelHandle struct {
++	recvCh      chan capture.Packet
++	sendCh      chan capture.Packet
++	closed      chan struct{}
++	once        sync.Once
++	shutdownErr error
++}
++
++func newFakeTunnelHandle() *fakeTunnelHandle {
++	return &fakeTunnelHandle{
++		recvCh: make(chan capture.Packet, 16),
++		sendCh: make(chan capture.Packet, 16),
++		closed: make(chan struct{}),
++	}
++}
++
++func (h *fakeTunnelHandle) Recv() (capture.Packet, error) {
++	select {
++	case <-h.closed:
++		return capture.Packet{}, errors.New("closed")
++	case pkt := <-h.recvCh:
++		return pkt, nil
++	}
++}
++
++func (h *fakeTunnelHandle) Send(pkt capture.Packet) error {
++	h.sendCh <- pkt
++	return nil
++}
++
++func (h *fakeTunnelHandle) ShutdownReceive() error {
++	if h.shutdownErr != nil {
++		return h.shutdownErr
++	}
++	return h.Close()
++}
++
++func (h *fakeTunnelHandle) Close() error {
++	h.once.Do(func() { close(h.closed) })
++	return nil
++}
++
++func TestTelegramCallTunnelRelaysAndPassesThrough(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	fakeTn := &fakeUDPTunnel{}
++	fakeHandle := newFakeTunnelHandle()
++
++	tt := newTelegramCallTunnel(ctx, fakeTunnelOwner{}, nil)
++	tt.supported = true
++	tt.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) { return fakeTn, nil }
++	tt.openHandle = func(string) (tgTunnelConn, error) { return fakeHandle, nil }
++	defer tt.Close()
++
++	tt.NotifyUnanswered()
++
++	deadline := time.Now().Add(2 * time.Second)
++	for !tt.Stats().Active && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	if !tt.Stats().Active {
++		t.Fatal("expected tunnel to become active")
++	}
++
++	// 1. Non-Telegram UDP packet must pass through outbound unchanged.
++	foreignRaw, _ := buildInboundUDPPacket(
++		netip.MustParseAddrPort("192.168.1.50:40000"),
++		netip.MustParseAddrPort("8.8.4.4:50000"),
++		[]byte("discord"),
++	)
++	fakeHandle.recvCh <- capture.Packet{Data: foreignRaw, Dir: core.DirectionOutbound}
++
++	select {
++	case out := <-fakeHandle.sendCh:
++		if out.Dir != core.DirectionOutbound || !bytes.Equal(out.Data, foreignRaw) {
++			t.Fatalf("foreign packet not passed through unchanged")
++		}
++	case <-time.After(time.Second):
++		t.Fatal("timed out waiting for foreign passthrough")
++	}
++
++	// 2. Two Telegram reflector packets from the same local socket share one PacketConn (Cone NAT).
++	tgRaw1, _ := buildInboundUDPPacket(
++		netip.MustParseAddrPort("192.168.1.50:54321"),
++		netip.MustParseAddrPort("91.108.16.100:599"),
++		[]byte("stun-req-1"),
++	)
++	tgRaw2, _ := buildInboundUDPPacket(
++		netip.MustParseAddrPort("192.168.1.50:54321"),
++		netip.MustParseAddrPort("149.154.167.50:596"),
++		[]byte("stun-req-2"),
++	)
++	fakeHandle.recvCh <- capture.Packet{Data: tgRaw1, Dir: core.DirectionOutbound}
++	fakeHandle.recvCh <- capture.Packet{Data: tgRaw2, Dir: core.DirectionOutbound}
++
++	deadline = time.Now().Add(2 * time.Second)
++	for tt.Stats().Sent < 2 && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	if st := tt.Stats(); st.Sent != 2 || st.Sockets != 1 {
++		t.Fatalf("unexpected stats after 2 sends: %+v", st)
++	}
++
++	fakeTn.mu.Lock()
++	if len(fakeTn.conns) != 1 {
++		fakeTn.mu.Unlock()
++		t.Fatalf("expected 1 PacketConn (Cone NAT), got %d", len(fakeTn.conns))
++	}
++	pc := fakeTn.conns[0]
++	fakeTn.mu.Unlock()
++
++	// 3. Inject reply from Telegram reflector through WARP -> must arrive inbound to Telegram socket.
++	pc.inCh <- struct {
++		data []byte
++		addr net.Addr
++	}{
++		data: []byte("stun-ok"),
++		addr: net.UDPAddrFromAddrPort(netip.MustParseAddrPort("91.108.16.100:599")),
++	}
++
++	select {
++	case inPkt := <-fakeHandle.sendCh:
++		if inPkt.Dir != core.DirectionInbound {
++			t.Fatalf("expected inbound direction, got %v", inPkt.Dir)
++		}
++		d, err := packet.Dissect(inPkt.Data)
++		if err != nil {
++			t.Fatalf("Dissect inbound: %v", err)
++		}
++		srcIP := packetSrcIP(inPkt.Data, d)
++		dstIP := packetDstIP(inPkt.Data, d)
++		if srcIP != netip.MustParseAddr("91.108.16.100") || dstIP != netip.MustParseAddr("192.168.1.50") {
++			t.Fatalf("unexpected inbound IPs: src=%v dst=%v", srcIP, dstIP)
++		}
++		gotPayload := inPkt.Data[d.PayloadOff : d.PayloadOff+d.PayloadLen]
++		if !bytes.Equal(gotPayload, []byte("stun-ok")) {
++			t.Fatalf("unexpected inbound payload: %q", gotPayload)
++		}
++	case <-time.After(time.Second):
++		t.Fatal("timed out waiting for inbound reply packet")
++	}
++
++	tt.Close()
++	if tt.Stats().Active {
++		t.Fatal("expected tunnel to be inactive after Close")
++	}
++}
++
++func TestTelegramCallTunnelPreservesPacketOnFailedWrite(t *testing.T) {
++	fakeTn := &fakeUDPTunnel{firstWriteErr: errors.New("relay write rejected")}
++	handle := newFakeTunnelHandle()
++	tt := newTelegramCallTunnel(t.Context(), fakeTunnelOwner{}, nil)
++	tt.supported = true
++	tt.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) { return fakeTn, nil }
++	tt.openHandle = func(string) (tgTunnelConn, error) { return handle, nil }
++	defer tt.Close()
++	tt.NotifyUnanswered()
++
++	src := netip.MustParseAddrPort("192.168.1.50:54321")
++	dst := netip.MustParseAddrPort("91.108.16.100:599")
++	raw, _ := buildInboundUDPPacket(src, dst, []byte("call request"))
++	pkt := capture.Packet{Data: raw, Dir: core.DirectionOutbound}
++	handle.recvCh <- pkt
++	select {
++	case out := <-handle.sendCh:
++		if out.Dir != pkt.Dir || !bytes.Equal(out.Data, pkt.Data) {
++			t.Fatal("the failed datagram was changed")
++		}
++	case <-time.After(time.Second):
++		t.Fatal("the original datagram was lost after a failed write")
++	}
++	if st := tt.Stats(); st.Sent != 0 || st.Sockets != 0 {
++		t.Fatalf("failed relay write counted or its socket leaked: %+v", st)
++	}
++
++	handle.recvCh <- pkt
++	// The following unrelated packet arrives on sendCh after the retry was processed.
++	foreign, _ := buildInboundUDPPacket(src, netip.MustParseAddrPort("8.8.4.4:40000"), []byte("other UDP"))
++	handle.recvCh <- capture.Packet{Data: foreign, Dir: core.DirectionOutbound}
++	select {
++	case out := <-handle.sendCh:
++		if !bytes.Equal(out.Data, foreign) {
++			t.Fatal("the successfully relayed datagram was also sent directly")
++		}
++	case <-time.After(time.Second):
++		t.Fatal("unrelated UDP stopped after the write failure")
++	}
++	if st := tt.Stats(); st.Sent != 1 || st.Sockets != 1 {
++		t.Fatalf("the next datagram did not use a fresh relay socket: %+v", st)
++	}
++}
++
++type checkedFakeUDPTunnel struct {
++	fakeUDPTunnel
++	endpoint string
++	probeErr error
++	probes   atomic.Int32
++}
++
++func (f *checkedFakeUDPTunnel) Endpoint() string { return f.endpoint }
++
++func (f *checkedFakeUDPTunnel) ProbeUDP(ctx context.Context) error {
++	f.probes.Add(1)
++	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) <= telegramCallProbeWait {
++		return errors.New("startup probe did not receive the normal readiness budget")
++	}
++	return f.probeErr
++}
++
++func TestTelegramCallTunnelRechecksUDPBeforeCapture(t *testing.T) {
++	probeTimeout := errors.New("no UDP response after selecting peer")
++	for _, tc := range []struct {
++		name      string
++		firstErr  error
++		secondErr error
++		wantOpens int32
++		active    bool
++	}{
++		{name: "first peer still responds", wantOpens: 1, active: true},
++		{name: "first peer stopped responding", firstErr: probeTimeout, wantOpens: 2, active: true},
++		{name: "both peers stopped responding", firstErr: probeTimeout, secondErr: probeTimeout, wantOpens: 2},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			first := &checkedFakeUDPTunnel{endpoint: "192.0.2.1:2408", probeErr: tc.firstErr}
++			second := &checkedFakeUDPTunnel{endpoint: "192.0.2.2:2408", probeErr: tc.secondErr}
++			handle := newFakeTunnelHandle()
++			tt := newTelegramCallTunnel(t.Context(), fakeTunnelOwner{}, nil)
++			tt.supported = true
++			var opens, captures atomic.Int32
++			var firstClosedBeforeRetry atomic.Bool
++			tt.openTunnel = func(ctx context.Context, deprioritized map[string]struct{}) (tgUDPTunnel, error) {
++				switch opens.Add(1) {
++				case 1:
++					return first, nil
++				case 2:
++					_, deprioritizeFirst := deprioritized[first.Endpoint()]
++					_, retryBounded := ctx.Deadline()
++					first.mu.Lock()
++					firstClosedBeforeRetry.Store(first.closed && deprioritizeFirst && retryBounded)
++					first.mu.Unlock()
++					return second, nil
++				default:
++					return nil, errors.New("too many attempts")
++				}
++			}
++			tt.openHandle = func(string) (tgTunnelConn, error) {
++				captures.Add(1)
++				if tc.firstErr == nil && first.probes.Load() != 1 || tc.firstErr != nil && second.probes.Load() != 1 {
++					return nil, errors.New("capture started before the chosen peer was verified")
++				}
++				return handle, nil
++			}
++			defer tt.Close()
++			tt.NotifyUnanswered()
++			deadline := time.Now().Add(time.Second)
++			for tt.Stats().Opening && time.Now().Before(deadline) {
++				time.Sleep(time.Millisecond)
++			}
++			st := tt.Stats()
++			if st.Opening || st.Active != tc.active || opens.Load() != tc.wantOpens || first.probes.Load() != 1 {
++				t.Fatalf("unexpected relay startup: stats=%+v opens=%d, first probes=%d", st, opens.Load(), first.probes.Load())
++			}
++			if tc.firstErr != nil && (!firstClosedBeforeRetry.Load() || second.probes.Load() != 1) {
++				t.Fatal("the first peer was not closed and deprioritized before a bounded retry")
++			}
++			if !tc.active {
++				second.mu.Lock()
++				secondClosed := second.closed
++				second.mu.Unlock()
++				if !secondClosed || captures.Load() != 0 || st.Failures != 1 {
++					t.Fatalf("an unhealthy relay intercepted packets or leaked: %+v", st)
++				}
++			}
++		})
++	}
++}
++
++func TestTelegramCallTunnelRetryBackoff(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	var calls atomic.Int32
++	now := time.Now()
++	tt := newTelegramCallTunnel(ctx, nil, nil)
++	tt.supported = true
++	tt.now = func() time.Time { return now }
++	tt.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) {
++		calls.Add(1)
++		return nil, errors.New("warp blocked")
++	}
++	defer tt.Close()
++
++	tt.NotifyUnanswered()
++	deadline := time.Now().Add(time.Second)
++	for calls.Load() == 0 && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	// Wait for opening flag to clear.
++	for tt.Stats().Opening && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++
++	// Second call within retry window must be suppressed.
++	tt.NotifyUnanswered()
++	time.Sleep(30 * time.Millisecond)
++	if calls.Load() != 1 {
++		t.Fatalf("expected backoff to suppress second open attempt, got %d calls", calls.Load())
++	}
++}
++
++func TestTelegramCallTunnelReleasesDeadTunnel(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	fakeTn := &fakeUDPTunnel{}
++	fakeHandle := newFakeTunnelHandle()
++
++	var nowMu sync.Mutex
++	curNow := time.Now()
++	tt := newTelegramCallTunnel(ctx, fakeTunnelOwner{}, nil)
++	tt.supported = true
++	tt.now = func() time.Time {
++		nowMu.Lock()
++		defer nowMu.Unlock()
++		return curNow
++	}
++	var (
++		openCalls atomic.Int32
++		lastExcl  map[string]struct{}
++		exclMu    sync.Mutex
++	)
++	tt.openTunnel = func(_ context.Context, exclude map[string]struct{}) (tgUDPTunnel, error) {
++		openCalls.Add(1)
++		exclMu.Lock()
++		lastExcl = exclude
++		exclMu.Unlock()
++		return fakeTn, nil
++	}
++	tt.openHandle = func(string) (tgTunnelConn, error) { return fakeHandle, nil }
++	defer tt.Close()
++
++	tt.NotifyUnanswered()
++	deadline := time.Now().Add(2 * time.Second)
++	for !tt.Stats().Active && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	if !tt.Stats().Active {
++		t.Fatal("expected tunnel to become active")
++	}
++
++	tgRaw, _ := buildInboundUDPPacket(
++		netip.MustParseAddrPort("192.168.1.50:54321"),
++		netip.MustParseAddrPort("91.108.16.100:599"),
++		[]byte("stun-req"),
++	)
++	fakeHandle.recvCh <- capture.Packet{Data: tgRaw, Dir: core.DirectionOutbound}
++	for tt.Stats().Sent < 1 && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++
++	// Advance clock past dead window and send remaining unanswered packets.
++	nowMu.Lock()
++	curNow = curNow.Add(telegramCallWARPDeadWindow + time.Second)
++	nowMu.Unlock()
++	for i := 1; i < telegramCallWARPDeadPackets; i++ {
++		fakeHandle.recvCh <- capture.Packet{Data: tgRaw, Dir: core.DirectionOutbound}
++	}
++
++	deadline = time.Now().Add(2 * time.Second)
++	for tt.Stats().Active && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	if tt.Stats().Active {
++		t.Fatal("expected dead WARP tunnel to release capture and become inactive")
++	}
++
++	// After the short dead-tunnel retry delay, NotifyUnanswered should reopen
++	// WARP and exclude the dead peer from the candidate list.
++	nowMu.Lock()
++	curNow = curNow.Add(telegramCallWARPDeadRetry + time.Second)
++	nowMu.Unlock()
++	fakeHandle = newFakeTunnelHandle()
++	tt.NotifyUnanswered()
++	deadline = time.Now().Add(2 * time.Second)
++	for openCalls.Load() < 2 && time.Now().Before(deadline) {
++		time.Sleep(10 * time.Millisecond)
++	}
++	if openCalls.Load() < 2 {
++		t.Fatalf("expected fast failover reopen after %v, got %d opens", telegramCallWARPDeadRetry, openCalls.Load())
++	}
++	exclMu.Lock()
++	_, excluded := lastExcl[fakeTn.Endpoint()]
++	exclMu.Unlock()
++	if !excluded {
++		t.Fatalf("expected dead peer %q to be excluded on failover, got %v", fakeTn.Endpoint(), lastExcl)
++	}
++}
++
++type relayHealthFakeTunnel struct {
++	fakeUDPTunnel
++	probe func(context.Context) error
++}
++
++func (f *relayHealthFakeTunnel) ProbeUDP(ctx context.Context) error { return f.probe(ctx) }
++
++type telegramRelayLogWriter func([]byte) (int, error)
++
++func (f telegramRelayLogWriter) Write(p []byte) (int, error) { return f(p) }
++
++func TestTelegramCallTunnelObservesStallsWithoutAnotherPacket(t *testing.T) {
++	for _, tc := range []struct {
++		name       string
++		initialRx  bool
++		lateRx     bool
++		sent       int
++		controlErr error
++	}{
++		{name: "early failure", sent: telegramCallWARPDeadPackets, controlErr: errors.New("no control reply")},
++		{name: "short attempt still releases dead capture", sent: 2, controlErr: errors.New("no control reply")},
++		{name: "healthy control keeps normal window", sent: telegramCallWARPDeadPackets},
++		{name: "reply while a failed probe was pending", lateRx: true, sent: telegramCallWARPDeadPackets, controlErr: errors.New("no control reply")},
++		{name: "previously responsive path gets grace", initialRx: true, sent: telegramCallWARPDeadPackets},
++		{name: "previously responsive path with failed control", initialRx: true, sent: telegramCallWARPDeadPackets, controlErr: errors.New("no control reply")},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			var clock atomic.Int64
++			start := time.Now().UnixNano()
++			clock.Store(start)
++			probeStarted, completeProbe := make(chan struct{}), make(chan struct{})
++			var probes atomic.Int32
++			var fullEarlyBudget atomic.Bool
++			fakeTn := &relayHealthFakeTunnel{probe: func(ctx context.Context) error {
++				switch probes.Add(1) {
++				case 1:
++					return nil
++				case 2:
++					deadline, ok := ctx.Deadline()
++					fullEarlyBudget.Store(ok && time.Until(deadline) > telegramCallProbeWait)
++					close(probeStarted)
++					select {
++					case <-completeProbe:
++					case <-ctx.Done():
++						return ctx.Err()
++					}
++				}
++				return tc.controlErr
++			}}
++			handle := newFakeTunnelHandle()
++			gotGrace := make(chan struct{}, 1)
++			logger := slog.New(slog.NewTextHandler(telegramRelayLogWriter(func(p []byte) (int, error) {
++				if bytes.Contains(p, []byte("резерв WARP отвечает, ждём ответа звонка")) {
++					gotGrace <- struct{}{}
++				}
++				return len(p), nil
++			}), nil))
++			tt := newTelegramCallTunnel(t.Context(), fakeTunnelOwner{}, logger)
++			tt.supported = true
++			tt.watchEvery = time.Millisecond
++			tt.now = func() time.Time { return time.Unix(0, clock.Load()) }
++			tt.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) { return fakeTn, nil }
++			tt.openHandle = func(string) (tgTunnelConn, error) { return handle, nil }
++			defer tt.Close()
++
++			waitFor := func(ready func() bool, message string) {
++				t.Helper()
++				deadline := time.Now().Add(time.Second)
++				for !ready() {
++					if time.Now().After(deadline) {
++						t.Fatal(message)
++					}
++					time.Sleep(time.Millisecond)
++				}
++			}
++			src := netip.MustParseAddrPort("192.168.1.50:54321")
++			dst := netip.MustParseAddrPort("91.108.16.100:599")
++			raw, _ := buildInboundUDPPacket(src, dst, []byte("call request"))
++			pkt := capture.Packet{Data: raw, Dir: core.DirectionOutbound}
++			reply := func() {
++				fakeTn.mu.Lock()
++				pc := fakeTn.conns[0]
++				fakeTn.mu.Unlock()
++				pc.inCh <- struct {
++					data []byte
++					addr net.Addr
++				}{[]byte("call response"), net.UDPAddrFromAddrPort(dst)}
++				select {
++				case <-handle.sendCh:
++				case <-time.After(time.Second):
++					t.Fatal("expected a relayed reply")
++				}
++				waitFor(func() bool { return tt.Stats().Received == 1 }, "reply not recorded")
++			}
++			tt.NotifyUnanswered()
++			var prior int64
++			if tc.initialRx {
++				handle.recvCh <- pkt
++				waitFor(func() bool { return tt.Stats().Sent == 1 }, "initial send not recorded")
++				reply()
++				prior = 1
++			}
++			for range tc.sent {
++				handle.recvCh <- pkt
++			}
++			waitFor(func() bool { return tt.Stats().Sent == prior+int64(tc.sent) }, "burst not recorded")
++			// No more Telegram packets are sent while the watchdog runs.
++			if !tc.initialRx && tc.sent >= telegramCallWARPDeadPackets {
++				clock.Add(int64(telegramCallWARPEarlyProbeAfter + 100*time.Millisecond))
++			} else {
++				clock.Add(int64(telegramCallWARPDeadWindow + time.Second))
++			}
++			select {
++			case <-probeStarted:
++			case <-time.After(time.Second):
++				t.Fatal("no runtime probe without further outgoing call packets")
++			}
++			if !tc.initialRx && !fullEarlyBudget.Load() {
++				t.Fatal("first-reply probe used the shorter diagnostic timeout")
++			}
++			foreign, _ := buildInboundUDPPacket(src, netip.MustParseAddrPort("8.8.4.4:40000"), []byte("other UDP"))
++			handle.recvCh <- capture.Packet{Data: foreign, Dir: core.DirectionOutbound}
++			select {
++			case out := <-handle.sendCh:
++				if !bytes.Equal(out.Data, foreign) {
++					t.Fatal("foreign UDP was changed")
++				}
++			case <-time.After(time.Second):
++				t.Fatal("UDP stopped flowing during the health check")
++			}
++			if tc.lateRx {
++				reply()
++			}
++			close(completeProbe)
++			if tc.lateRx {
++				select {
++				case <-handle.closed:
++					t.Fatal("a failed but obsolete probe closed a relay with a fresh reply")
++				case <-time.After(25 * time.Millisecond):
++				}
++				return
++			}
++			if tc.controlErr == nil && tc.initialRx {
++				select {
++				case <-gotGrace:
++				case <-time.After(time.Second):
++					t.Fatal("expected one grace period for an earlier reply")
++				}
++				if st := tt.Stats(); !st.Active || st.Sockets != 1 {
++					t.Fatalf("healthy relay discarded its socket: %+v", st)
++				}
++				for range telegramCallWARPDeadPackets {
++					handle.recvCh <- pkt
++				}
++				waitFor(func() bool { return tt.Stats().Sent == prior+int64(tc.sent+telegramCallWARPDeadPackets) }, "new burst not recorded")
++				clock.Add(int64(telegramCallWARPDeadWindow + time.Second))
++			} else if tc.controlErr == nil {
++				select {
++				case <-handle.closed:
++					t.Fatal("healthy control caused early failover")
++				case <-time.After(25 * time.Millisecond):
++				}
++				clock.Store(start + int64(telegramCallWARPDeadWindow+time.Second))
++			}
++			waitFor(func() bool { return !tt.Stats().Active }, "relay not retired without further packets")
++		})
++	}
++}
++
++func TestWarpMultiHostEndpointsExclude(t *testing.T) {
++	all := warpMultiHostEndpoints("162.159.195.1:2408", nil)
++	if len(all) == 0 || all[0] != "162.159.195.1:2408" {
++		t.Fatalf("expected saved endpoint first, got %v", all[:min(3, len(all))])
++	}
++	reordered := warpMultiHostEndpoints("162.159.195.1:2408", map[string]struct{}{
++		"162.159.195.1:2408": {},
++	})
++	if len(reordered) != len(all) {
++		t.Fatalf("expected deprioritized list to keep all %d endpoints, got %d", len(all), len(reordered))
++	}
++	if reordered[0] == "162.159.195.1:2408" {
++		t.Fatal("deprioritized endpoint should not stay first")
++	}
++	if reordered[len(reordered)-1] != "162.159.195.1:2408" {
++		t.Fatalf("expected deprioritized endpoint last as fallback, got %q", reordered[len(reordered)-1])
++	}
++}
++
++func TestTelegramCallTunnelReleasesCaptureWhenCallEnds(t *testing.T) {
++	t.Run("graceful receive shutdown", func(t *testing.T) {
++		testTelegramCallTunnelReleasesCaptureWhenCallEnds(t, nil)
++	})
++	t.Run("failed receive shutdown", func(t *testing.T) {
++		testTelegramCallTunnelReleasesCaptureWhenCallEnds(t, errors.New("receive shutdown failed"))
++	})
++}
++
++func testTelegramCallTunnelReleasesCaptureWhenCallEnds(t *testing.T, shutdownErr error) {
++	t.Helper()
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	fakeTn := &fakeUDPTunnel{}
++	var handleMu sync.Mutex
++	fakeHandle := newFakeTunnelHandle()
++	fakeHandle.shutdownErr = shutdownErr
++
++	var nowMu sync.Mutex
++	curNow := time.Now()
++	tt := newTelegramCallTunnel(ctx, fakeTunnelOwner{}, nil)
++	tt.supported = true
++	tt.watchEvery = 5 * time.Millisecond
++	tt.now = func() time.Time {
++		nowMu.Lock()
++		defer nowMu.Unlock()
++		return curNow
++	}
++	var openCalls atomic.Int32
++	tt.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) {
++		openCalls.Add(1)
++		return fakeTn, nil
++	}
++	tt.openHandle = func(string) (tgTunnelConn, error) {
++		handleMu.Lock()
++		defer handleMu.Unlock()
++		return fakeHandle, nil
++	}
++	defer tt.Close()
++
++	waitFor := func(cond func() bool, msg string) {
++		t.Helper()
++		deadline := time.Now().Add(2 * time.Second)
++		for !cond() && time.Now().Before(deadline) {
++			time.Sleep(5 * time.Millisecond)
++		}
++		if !cond() {
++			t.Fatal(msg)
++		}
++	}
++
++	tt.NotifyUnanswered()
++	waitFor(func() bool { return tt.Stats().Active }, "expected tunnel to become active")
++
++	tgRaw, _ := buildInboundUDPPacket(
++		netip.MustParseAddrPort("192.168.1.50:54321"),
++		netip.MustParseAddrPort("91.108.16.100:599"),
++		[]byte("stun-req"),
++	)
++	fakeHandle.recvCh <- capture.Packet{Data: tgRaw, Dir: core.DirectionOutbound}
++	waitFor(func() bool { return tt.Stats().Sent == 1 }, "expected call packet to be relayed")
++
++	nowMu.Lock()
++	curNow = curNow.Add(telegramCallWARPIdle / 2)
++	nowMu.Unlock()
++	time.Sleep(30 * time.Millisecond)
++	if !tt.Stats().Active {
++		t.Fatal("tunnel released before the call went idle")
++	}
++
++	nowMu.Lock()
++	curNow = curNow.Add(telegramCallWARPIdle)
++	nowMu.Unlock()
++	waitFor(func() bool { return !tt.Stats().Active }, "expected idle tunnel to release the UDP capture")
++	fakeTn.mu.Lock()
++	closed := fakeTn.closed
++	fakeTn.mu.Unlock()
++	if !closed {
++		t.Fatal("expected idle WARP tunnel to be closed")
++	}
++
++	handleMu.Lock()
++	fakeHandle = newFakeTunnelHandle()
++	handleMu.Unlock()
++	tt.NotifyUnanswered()
++	waitFor(func() bool { return openCalls.Load() == 2 && tt.Stats().Active }, "expected the next call to reopen WARP without a retry delay")
++}
++
++func TestTelegramCallInternetTargetSkipsOverlayNetworks(t *testing.T) {
++	for _, tc := range []struct {
++		ip   string
++		want bool
++	}{
++		{"91.108.9.89", true},
++		{"104.28.232.200", true},
++		{"149.154.167.50", true},
++		{"26.235.135.76", false}, // Radmin VPN
++		{"25.12.34.56", false},   // Hamachi
++		{"100.64.1.2", false},    // CGNAT / Tailscale
++		{"198.18.0.10", false},   // fake-ip TUN
++		{"192.168.1.5", false},
++		{"10.0.0.1", false},
++		{"127.0.0.1", false},
++		{"2001:67c:4e8::1", true},
++		{"fd00::1", false},
++	} {
++		if got := isTelegramCallInternetTarget(netip.MustParseAddr(tc.ip)); got != tc.want {
++			t.Errorf("isTelegramCallInternetTarget(%s) = %v, want %v", tc.ip, got, tc.want)
++		}
++	}
++}
++
++func TestTelegramTunnelPacketLeavesOverlayPeersDirect(t *testing.T) {
++	src := netip.MustParseAddrPort("192.168.1.50:54321")
++	owner := fakeTunnelOwner{ports: map[string]bool{src.String(): true}}
++	for _, tc := range []struct {
++		dst  string
++		want bool
++	}{
++		{"26.235.135.76:57888", false},
++		{"100.80.1.1:41641", false},
++		{"104.28.232.200:14358", true},
++	} {
++		raw, ok := buildInboundUDPPacket(src, netip.MustParseAddrPort(tc.dst), []byte("stun-req"))
++		if !ok {
++			t.Fatal("build packet")
++		}
++		d, err := packet.Dissect(raw)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, _, _, _, _, got := isTelegramTunnelPacket(d, raw, owner); got != tc.want {
++			t.Errorf("relay %s via WARP = %v, want %v", tc.dst, got, tc.want)
++		}
++	}
++}
++
++func TestTelegramCallTunnelRotatesObfuscationWhenTunnelDiesAfterHandshake(t *testing.T) {
++	var clock atomic.Int64
++	clock.Store(time.Now().UnixNano())
++	var probes atomic.Int32
++	fakeTn := &relayHealthFakeTunnel{probe: func(context.Context) error {
++		// The probe right after the handshake passes; the runtime one does not,
++		// as when DPI cuts the WireGuard flow a second after it starts.
++		if probes.Add(1) == 1 {
++			return nil
++		}
++		return errors.New("no control reply")
++	}}
++	handle := newFakeTunnelHandle()
++	rotated := make(chan struct{}, 4)
++	logger := slog.New(slog.NewTextHandler(telegramRelayLogWriter(func(p []byte) (int, error) {
++		if bytes.Contains(p, []byte("смена маскировки WARP")) {
++			rotated <- struct{}{}
++		}
++		return len(p), nil
++	}), nil))
++	tt := newTelegramCallTunnel(t.Context(), fakeTunnelOwner{}, logger)
++	tt.stateDir = t.TempDir()
++	tt.profile, tt.profileSaved = 0, ""
++	tt.supported = true
++	tt.watchEvery = time.Millisecond
++	tt.now = func() time.Time { return time.Unix(0, clock.Load()) }
++	tt.openTunnel = func(context.Context, map[string]struct{}) (tgUDPTunnel, error) { return fakeTn, nil }
++	tt.openHandle = func(string) (tgTunnelConn, error) { return handle, nil }
++	defer tt.Close()
++
++	first := tt.currentObfuscation().Name
++	tt.NotifyUnanswered()
++	deadline := time.Now().Add(time.Second)
++	for !tt.Stats().Active && time.Now().Before(deadline) {
++		time.Sleep(time.Millisecond)
++	}
++	if !tt.Stats().Active {
++		t.Fatal("expected tunnel to become active")
++	}
++	raw, _ := buildInboundUDPPacket(netip.MustParseAddrPort("192.168.1.50:54321"), netip.MustParseAddrPort("91.108.16.100:599"), []byte("call request"))
++	for range telegramCallWARPDeadPackets {
++		handle.recvCh <- capture.Packet{Data: raw, Dir: core.DirectionOutbound}
++	}
++	for tt.Stats().Sent < telegramCallWARPDeadPackets && time.Now().Before(deadline) {
++		time.Sleep(time.Millisecond)
++	}
++	clock.Add(int64(telegramCallWARPEarlyProbeAfter + 100*time.Millisecond))
++	select {
++	case <-rotated:
++	case <-time.After(2 * time.Second):
++		t.Fatal("dead tunnel did not switch the WireGuard obfuscation")
++	}
++	if got := tt.currentObfuscation().Name; got == first {
++		t.Fatalf("obfuscation stayed %q after a tunnel died", got)
++	}
++
++	// A reply through the tunnel makes the current profile the remembered one.
++	tt.markProfileGood()
++	if got := loadTelegramWARPProfile(tt.stateDir); got != tt.currentObfuscation().Name {
++		t.Fatalf("saved profile %q, want %q", got, tt.currentObfuscation().Name)
++	}
++	tt.mu.Lock()
++	fails := tt.profileFails
++	tt.mu.Unlock()
++	if fails != 0 {
++		t.Fatalf("profileFails = %d after success, want 0", fails)
++	}
++}
++
++func TestTelegramCallTunnelProfileRotationCycles(t *testing.T) {
++	tt := newTelegramCallTunnel(t.Context(), nil, nil)
++	tt.profile, tt.profileFails = 0, 0
++	n := len(tunnel.WARPObfuscationProfiles)
++	tt.mu.Lock()
++	defer tt.mu.Unlock()
++	for i := 1; i < n; i++ {
++		if !tt.rotateProfileLocked("test") {
++			t.Fatalf("rotation %d reported no untried profiles", i)
++		}
++	}
++	if tt.rotateProfileLocked("test") {
++		t.Fatal("full cycle must report that every profile was tried")
++	}
++	if tt.profile != 0 {
++		t.Fatalf("rotation must wrap around, got profile %d", tt.profile)
++	}
++}
+diff --git a/cmd/evasion/telegram_call_tunnel_windows.go b/cmd/evasion/telegram_call_tunnel_windows.go
+new file mode 100644
+index 0000000..e051dba
+--- /dev/null
++++ b/cmd/evasion/telegram_call_tunnel_windows.go
+@@ -0,0 +1,45 @@
++//go:build windows
++
++package main
++
++import (
++	"fmt"
++	"net/netip"
++
++	"github.com/fitting-1c/evasion/internal/windivert"
++)
++
++const telegramCallTunnelSupported = true
++
++func openTelegramCallTunnelHandle(peer string) (tgTunnelConn, error) {
++	filter, err := telegramCallTunnelFilterForPeer(peer)
++	if err != nil {
++		return nil, err
++	}
++	return windivert.OpenPriority(filter, telegramCallTunnelPriority)
++}
++
++func telegramCallTunnelFilterForPeer(peer string) (string, error) {
++	endpoint, err := netip.ParseAddrPort(peer)
++	if err != nil || endpoint.Port() == 0 || endpoint.Addr().Zone() != "" || endpoint.Addr().Unmap().IsUnspecified() {
++		return "", fmt.Errorf("некорректный UDP-адрес узла WARP %q", peer)
++	}
++	addr := endpoint.Addr().Unmap()
++	family := "ip"
++	if addr.Is6() {
++		family = "ipv6"
++	}
++	// The relay must not intercept the packets that carry its own UDP tunnel.
++	return fmt.Sprintf("%s and (not %s or %s.DstAddr != %s or udp.DstPort != %d)",
++		telegramCallTunnelFilter, family, family, addr, endpoint.Port()), nil
++}
++
++func makeInboundReinject(reinject any) any {
++	addr, ok := reinject.(windivert.Address)
++	if !ok {
++		return reinject
++	}
++	addr[10] &^= 2
++	addr[10] |= (1 << 5) | (1 << 6) | (1 << 7)
++	return addr
++}
+diff --git a/cmd/evasion/telegram_call_warp_open.go b/cmd/evasion/telegram_call_warp_open.go
+new file mode 100644
+index 0000000..93de682
+--- /dev/null
++++ b/cmd/evasion/telegram_call_warp_open.go
+@@ -0,0 +1,151 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"log/slog"
++	"net"
++	"net/netip"
++	"path/filepath"
++	"slices"
++	"strconv"
++	"time"
++
++	"github.com/fitting-1c/evasion/internal/tunnel"
++)
++
++// openTelegramWARPTunnel поднимает отдельный туннель WARP для звонка Telegram:
++// перебирает несколько адресов Cloudflare, а не только порты сохранённого, и
++// проверяет, что через туннель проходит UDP.
++func openTelegramWARPTunnel(ctx context.Context, dir string, portWait time.Duration, parallelBatch int, obfs tunnel.Obfuscation, retryDiscovery bool, exclude map[string]struct{}, logger *slog.Logger) (*tunnel.Tunnel, error) {
++	stateFile := telegramCallWARPStateFile
++	path := filepath.Join(dir, stateFile)
++	acc, err := warpAccountFor(ctx, path, stateFile, logger)
++	if err != nil {
++		return nil, err
++	}
++	started := time.Now()
++	opts := tunnel.Options{Account: acc, Logger: slog.New(slog.DiscardHandler), Obfuscation: obfs, VerifyUDP: true}
++	endpoints := telegramWARPDiscoveryEndpoints(acc.PeerEndpoint, exclude, retryDiscovery)
++	logger.Info(warpOwner(stateFile)+": перебор адресов WARP", "адресов", len(endpoints), "параллельно", max(1, parallelBatch), "маскировка", obfuscationLabel(obfs), "мусор", obfs.Junk, "исключено", len(exclude))
++	tn, err := selectTelegramWARP(ctx, endpoints, parallelBatch, func(ctx context.Context, candidates []string, batch int) (*tunnel.Tunnel, error) {
++		if len(candidates) == 1 {
++			logger.Info(warpOwner(stateFile)+": отдельное подключение WARP для звонка", "пир", candidates[0])
++		}
++		return tunnel.OpenWithFallbackEndpoints(ctx, opts, candidates, portWait, batch)
++	})
++	if err != nil {
++		return nil, fmt.Errorf("провайдер не пропускает WARP ни на одном порту: %w", err)
++	}
++	// Рабочий адрес запоминается: следующий подъём начнётся с него.
++	if endpoint := tn.Endpoint(); endpoint != "" && endpoint != acc.PeerEndpoint {
++		acc.PeerEndpoint = endpoint
++		if err := saveWARPAccount(path, acc); err != nil {
++			logger.Warn(warpOwner(stateFile)+": WARP рабочий адрес не сохранён", "err", err)
++		}
++	}
++	logger.Info(warpOwner(stateFile)+": WARP туннель готов", "пир", tn.Endpoint(), "маскировка", obfuscationLabel(obfs), "подъём_мс", time.Since(started).Milliseconds())
++	return tn, nil
++}
++
++type warpCandidateSession interface {
++	Endpoint() string
++	Close() error
++}
++
++const warpDiscoverySettle = 40 * time.Millisecond
++
++func selectTelegramWARP[T warpCandidateSession](ctx context.Context, endpoints []string, batch int, open func(context.Context, []string, int) (T, error)) (T, error) {
++	if len(endpoints) < 2 || batch <= 1 {
++		return open(ctx, endpoints, 1)
++	}
++	preferred, err := open(ctx, endpoints[:1], 1)
++	if err == nil {
++		return preferred, nil
++	}
++	var none T
++	if ctx.Err() != nil {
++		return none, ctx.Err()
++	}
++	// Keep the preferred peer as a last fallback in case the first failure
++	// was brief. Discovery sessions all share one WireGuard identity.
++	remaining := make([]string, 0, len(endpoints))
++	remaining = append(remaining, endpoints[1:]...)
++	remaining = append(remaining, endpoints[0])
++	discovery, err := open(ctx, remaining, batch)
++	if err != nil {
++		return none, err
++	}
++	endpoint := discovery.Endpoint()
++	if err := discovery.Close(); err != nil {
++		return none, fmt.Errorf("закрытие пробной сессии WARP: %w", err)
++	}
++	// A same-key handshake immediately after discovery can be rate limited.
++	settle := time.NewTimer(warpDiscoverySettle)
++	defer settle.Stop()
++	select {
++	case <-ctx.Done():
++		return none, ctx.Err()
++	case <-settle.C:
++	}
++	// Negotiate fresh keys once no discovery session shares the identity.
++	return open(ctx, []string{endpoint}, 1)
++}
++
++// addWARPRegistrationHost вносит узел регистрации WARP в радиус обхода: там,
++// где провайдер режет его по имени, без приёма резерв не поднять вовсе.
++
++func warpMultiHostEndpoints(savedEndpoint string, deprioritize map[string]struct{}) []string {
++	seen := make(map[string]struct{}, len(tunnel.WARPFallbackHosts)*len(tunnel.WARPTelegramPorts)+1)
++	all := make([]string, 0, len(tunnel.WARPFallbackHosts)*len(tunnel.WARPTelegramPorts)+1)
++	add := func(ep string) {
++		if ep == "" {
++			return
++		}
++		if _, ok := seen[ep]; ok {
++			return
++		}
++		seen[ep] = struct{}{}
++		all = append(all, ep)
++	}
++	if host, _, err := net.SplitHostPort(savedEndpoint); err == nil {
++		if _, err := netip.ParseAddr(host); err == nil {
++			add(savedEndpoint)
++		}
++	}
++	for _, port := range tunnel.WARPTelegramPorts {
++		for _, host := range tunnel.WARPFallbackHosts {
++			add(net.JoinHostPort(host, strconv.Itoa(port)))
++		}
++	}
++	if len(deprioritize) == 0 {
++		return all
++	}
++	preferred := make([]string, 0, len(all))
++	deferred := make([]string, 0, len(deprioritize))
++	for _, ep := range all {
++		if _, slow := deprioritize[ep]; slow {
++			deferred = append(deferred, ep)
++		} else {
++			preferred = append(preferred, ep)
++		}
++	}
++	return append(preferred, deferred...)
++}
++
++func telegramWARPDiscoveryEndpoints(savedEndpoint string, deprioritize map[string]struct{}, retry bool) []string {
++	endpoints := warpMultiHostEndpoints(savedEndpoint, deprioritize)
++	if retry {
++		deferred := slices.IndexFunc(endpoints, func(endpoint string) bool {
++			_, slow := deprioritize[endpoint]
++			return slow
++		})
++		if deferred < 0 {
++			deferred = len(endpoints)
++		}
++		slices.Reverse(endpoints[:deferred])
++	}
++	return endpoints
++}
++
++// warpPorts ставит первым порт, на котором туннель поднимался в прошлый раз.
+diff --git a/cmd/evasion/telegram_call_warp_open_test.go b/cmd/evasion/telegram_call_warp_open_test.go
+new file mode 100644
+index 0000000..35a68ae
+--- /dev/null
++++ b/cmd/evasion/telegram_call_warp_open_test.go
+@@ -0,0 +1,127 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"slices"
++	"testing"
++)
++
++type fakeWARPCandidate struct {
++	endpoint string
++	closed   bool
++	onClose  func()
++}
++
++func (s *fakeWARPCandidate) Endpoint() string { return s.endpoint }
++
++func (s *fakeWARPCandidate) Close() error {
++	s.closed = true
++	if s.onClose != nil {
++		s.onClose()
++	}
++	return nil
++}
++
++func TestTelegramWARPPrefersOneSession(t *testing.T) {
++	endpoints := []string{"192.0.2.1:2408", "192.0.2.2:500"}
++	want := &fakeWARPCandidate{endpoint: endpoints[0]}
++	calls := 0
++	got, err := selectTelegramWARP(t.Context(), endpoints, 10, func(_ context.Context, selected []string, batch int) (*fakeWARPCandidate, error) {
++		calls++
++		if !slices.Equal(selected, endpoints[:1]) || batch != 1 {
++			t.Fatalf("preferred route was not tested alone: %v, batch=%d", selected, batch)
++		}
++		return want, nil
++	})
++	if err != nil || got != want || calls != 1 || want.closed {
++		t.Fatalf("single route should be used as is: got=%v err=%v calls=%d", got, err, calls)
++	}
++}
++
++func TestTelegramWARPRetryDiscoversLateEndpoint(t *testing.T) {
++	const saved = "162.159.195.1:2408"
++	ordered := telegramWARPDiscoveryEndpoints(saved, nil, false)
++	late, slow := ordered[len(ordered)-3], ordered[len(ordered)-1]
++	exclude := map[string]struct{}{slow: {}}
++	for _, retry := range []bool{false, true} {
++		attempts := 0
++		discovery := &fakeWARPCandidate{endpoint: late}
++		fresh := &fakeWARPCandidate{endpoint: late}
++		got, err := selectTelegramWARP(t.Context(), telegramWARPDiscoveryEndpoints(saved, exclude, retry), telegramCallWARPBatch,
++			func(_ context.Context, selected []string, batch int) (*fakeWARPCandidate, error) {
++				attempts++
++				if attempts == 1 && !retry && selected[0] != saved {
++					t.Fatalf("initial attempt did not start at the saved peer: %v", selected)
++				}
++				if attempts == 2 && selected[0] == slow {
++					t.Fatal("retry promoted a recently failed peer")
++				}
++				limit := batch
++				if !retry && attempts == 2 {
++					limit *= 3
++				}
++				if slices.Contains(selected[:min(limit, len(selected))], late) {
++					if !discovery.closed {
++						return discovery, nil
++					}
++					return fresh, nil
++				}
++				return nil, context.DeadlineExceeded
++			})
++		if !retry && !errors.Is(err, context.DeadlineExceeded) {
++			t.Fatalf("first scan unexpectedly reached the late endpoint: %v", err)
++		}
++		if retry && (err != nil || got != fresh || !discovery.closed) {
++			t.Fatalf("retry missed the reachable late endpoint: got %v, err %v", got, err)
++		}
++	}
++}
++
++func TestTelegramWARPReconnectsAfterDiscovery(t *testing.T) {
++	for _, canceled := range []bool{false, true} {
++		ctx, cancel := context.WithCancel(t.Context())
++		endpoints := []string{"192.0.2.1:2408", "192.0.2.2:500", "192.0.2.3:1701"}
++		discovery := &fakeWARPCandidate{endpoint: endpoints[1]}
++		working := &fakeWARPCandidate{endpoint: endpoints[1]}
++		if canceled {
++			discovery.onClose = cancel
++		}
++		calls := 0
++		got, err := selectTelegramWARP(ctx, endpoints, 10, func(_ context.Context, selected []string, batch int) (*fakeWARPCandidate, error) {
++			calls++
++			switch calls {
++			case 1:
++				if batch != 1 || !slices.Equal(selected, endpoints[:1]) {
++					t.Fatalf("wrong initial candidate: %v/%d", selected, batch)
++				}
++				return nil, errors.New("preferred endpoint unavailable")
++			case 2:
++				want := []string{endpoints[1], endpoints[2], endpoints[0]}
++				if batch != 10 || !slices.Equal(selected, want) {
++					t.Fatalf("wrong discovery candidates: %v/%d", selected, batch)
++				}
++				return discovery, nil
++			case 3:
++				if !discovery.closed || batch != 1 || !slices.Equal(selected, endpoints[1:2]) {
++					t.Fatalf("fresh session started before discovery was closed: %v/%d", selected, batch)
++				}
++				return working, nil
++			default:
++				t.Fatalf("unexpected extra call: %d", calls)
++				return nil, nil
++			}
++		})
++		cancel()
++		if !discovery.closed {
++			t.Fatal("discovery session leaked")
++		}
++		if canceled {
++			if !errors.Is(err, context.Canceled) || got != nil || calls != 2 {
++				t.Fatalf("opened a session after cancellation: got=%v err=%v calls=%d", got, err, calls)
++			}
++		} else if err != nil || got != working || calls != 3 || working.closed {
++			t.Fatalf("unexpected final session: got=%v err=%v calls=%d", got, err, calls)
++		}
++	}
++}
+diff --git a/cmd/evasion/telegram_calls_test.go b/cmd/evasion/telegram_calls_test.go
+index 597ff27..f724d25 100644
+--- a/cmd/evasion/telegram_calls_test.go
++++ b/cmd/evasion/telegram_calls_test.go
+@@ -364,7 +364,7 @@ func TestTelegramCallEngineDTLSAndAdaptiveRotation(t *testing.T) {
+ 	curTime := eng.now()
+ 	eng.now = func() time.Time { return curTime }
+ 	siblingPkt := buildUDPPacketIPv4(t, "149.154.167.50", 53200, 1400, stunPayload(0x0001, 20))
+-	for i := 0; i < telegramCallUnansweredTrigger; i++ {
++	for i := 0; i < telegramCallWARPTrigger; i++ {
+ 		if _, ok := eng.BuildDecoys(siblingPkt); !ok {
+ 			t.Fatalf("sibling probe %d should match", i)
+ 		}
+@@ -379,7 +379,7 @@ func TestTelegramCallEngineDTLSAndAdaptiveRotation(t *testing.T) {
+ 	// allocation remains suppressed.
+ 	curTime = curTime.Add(tgCallRecentReplyWindow + time.Second)
+ 	sameSocketSibling := buildUDPPacketIPv4(t, "149.154.167.51", 53000, 1400, stunPayload(0x0001, 20))
+-	for i := 0; i < telegramCallUnansweredTrigger; i++ {
++	for i := 0; i < telegramCallWARPTrigger; i++ {
+ 		if _, ok := eng.BuildDecoys(sameSocketSibling); !ok {
+ 			t.Fatalf("same-socket sibling %d should match", i)
+ 		}
+@@ -403,20 +403,20 @@ func TestTelegramCallEngineDTLSAndAdaptiveRotation(t *testing.T) {
+ 	}
+ 
+ 	// Same srcPort + peer on a different local IP must start fresh strategy state
+-	// and trigger FlowUnanswered after telegramCallUnansweredTrigger unanswered packets.
++	// and trigger FlowUnanswered after telegramCallWARPTrigger unanswered packets.
+ 	otherLocal := buildUDPPacketIPv4(t, "149.154.167.50", 53000, 1400, stunPayload(0x0003, 48))
+ 	copy(otherLocal.Data[12:16], net.ParseIP("192.168.1.99").To4())
+ 	if d, err := packet.Dissect(otherLocal.Data); err != nil || !d.RecomputeChecksums(otherLocal.Data) {
+ 		t.Fatalf("recompute checksum failed: %v", err)
+ 	}
+-	for i := 1; i <= telegramCallUnansweredTrigger; i++ {
++	for i := 1; i <= telegramCallWARPTrigger; i++ {
+ 		if _, ok := eng.BuildDecoys(otherLocal); !ok {
+ 			t.Fatalf("other local IP STUN %d should match", i)
+ 		}
+ 		if i == 1 && eng.Stats().Strategy != "ttl-sweep-quic" {
+ 			t.Fatalf("new local IP must start at stage 0 (ttl-sweep-quic), got %q", eng.Stats().Strategy)
+ 		}
+-		if i < telegramCallUnansweredTrigger && eng.Stats().FlowUnanswered {
++		if i < telegramCallWARPTrigger && eng.Stats().FlowUnanswered {
+ 			t.Fatalf("FlowUnanswered triggered early on packet %d", i)
+ 		}
+ 	}
+diff --git a/cmd/evasion/voicedesync.go b/cmd/evasion/voicedesync.go
+index 4986f03..8a49e66 100644
+--- a/cmd/evasion/voicedesync.go
++++ b/cmd/evasion/voicedesync.go
+@@ -578,6 +578,8 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ 	var lastReport, lastTelegramReport time.Time
+ 	owner := newTelegramUDPOwner()
+ 	tgEngine := newTelegramCallEngine(owner, newTelegramReflectorTracker())
++	tgTunnel := newTelegramCallTunnel(ctx, owner, logger)
++	defer tgTunnel.Close()
+ 	tuner := newVoiceTuner(voiceRecipePath)
+ 	flows := newVoiceFlows(ctx, logger)
+ 	local := newVoiceLocal(ctx, flows.probes)
+@@ -586,7 +588,7 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ 	diagnosticsDone := make(chan struct{})
+ 	go func() {
+ 		defer close(diagnosticsDone)
+-		logTelegramCallDiagnostics(diagnosticsCtx, tgEngine, logger)
++		logTelegramCallDiagnostics(diagnosticsCtx, tgEngine, tgTunnel, logger)
+ 	}()
+ 	defer func() {
+ 		stopDiagnostics()
+@@ -594,9 +596,11 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ 	}()
+ 	logStop := func() {
+ 		tg := tgEngine.Stats()
++		ws := tgTunnel.Stats()
+ 		logger.Info("десинк голоса остановлен",
+ 			"применено", acted, "применено_telegram", actedTelegram, "датаграмм_udp", dgrams,
+-			"telegram_stun", tg.STUN, "telegram_dtls", tg.DTLS, "telegram_ответов", tg.Replies)
++			"telegram_stun", tg.STUN, "telegram_dtls", tg.DTLS, "telegram_ответов", tg.Replies,
++			"telegram_warp", ws.Active, "telegram_warp_tx", ws.Sent, "telegram_warp_rx", ws.Received)
+ 	}
+ 	for {
+ 		pkt, err := conn.Recv()
+@@ -611,7 +615,9 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ 			return
+ 		}
+ 		if pkt.Dir == core.DirectionInbound {
+-			tgEngine.ObserveInbound(pkt)
++			if tgEngine.ObserveInbound(pkt) {
++				tgTunnel.notifyDirectReply()
++			}
+ 			if _, dstPort, ok := voiceUDPPorts(pkt); ok && flows.probes.owns(dstPort) {
+ 				// Ответ на проверочный запрос: его читает сама проверка.
+ 			} else if isDiscordVoiceReply(pkt) {
+@@ -631,13 +637,15 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ 		}
+ 		dgrams++
+ 
+-		if tg, ok := dispatchTelegramCall(pkt, tgEngine, conn.Send, logger); ok {
++		if tg, ok := dispatchTelegramCall(pkt, tgEngine, tgTunnel, conn.Send, logger); ok {
+ 			acted++
+ 			actedTelegram++
+ 			if actedTelegram == 1 || time.Since(lastTelegramReport) >= voiceReportEvery {
++				ws := tgTunnel.Stats()
+ 				logger.Info("десинк голоса применён (звонок Telegram)",
+ 					"применено_telegram", actedTelegram, "stun", tg.STUN, "dtls", tg.DTLS,
+ 					"ответов", tg.Replies, "стратегия", tg.Strategy, "целей", tg.Targets,
++					"telegram_warp", ws.Active, "telegram_warp_peer", ws.Peer, "telegram_warp_tx", ws.Sent, "telegram_warp_rx", ws.Received,
+ 					"применено", acted, "датаграмм_udp", dgrams)
+ 				lastTelegramReport = time.Now()
+ 			}
+@@ -723,10 +731,12 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ 		// voiceReportEvery и только когда датаграммы вообще были.
+ 		if dgrams > 0 && time.Since(lastReport) >= voiceReportEvery {
+ 			tg := tgEngine.Stats()
++			ws := tgTunnel.Stats()
+ 			logger.Info("десинк голоса: сводка",
+ 				"датаграмм_udp", dgrams, "применено", acted, "применено_telegram", actedTelegram,
+ 				"telegram_stun", tg.STUN, "telegram_dtls", tg.DTLS, "telegram_ответов", tg.Replies,
+-				"telegram_стратегия", tg.Strategy)
++				"telegram_стратегия", tg.Strategy,
++				"telegram_warp", ws.Active, "telegram_warp_peer", ws.Peer, "telegram_warp_tx", ws.Sent, "telegram_warp_rx", ws.Received)
+ 			lastReport = time.Now()
+ 		}
+ 		if ctx.Err() != nil {
+@@ -737,7 +747,7 @@ func runVoiceDesync(ctx context.Context, conn quicConn, fool discordvoice.Foolin
+ }
+ 
+ // Publish changes even if the call stalls and no more packets arrive.
+-func dispatchTelegramCall(pkt capture.Packet, engine *telegramCallEngine, send func(capture.Packet) error, logger *slog.Logger) (telegramCallStats, bool) {
++func dispatchTelegramCall(pkt capture.Packet, engine *telegramCallEngine, fallback *telegramCallTunnel, send func(capture.Packet) error, logger *slog.Logger) (telegramCallStats, bool) {
+ 	pkts, ok := engine.BuildDecoys(pkt)
+ 	if !ok {
+ 		return telegramCallStats{}, false
+@@ -747,20 +757,28 @@ func dispatchTelegramCall(pkt capture.Packet, engine *telegramCallEngine, send f
+ 			logger.Warn("десинк голоса: не удалось отправить пакет", "ошибка", err)
+ 		}
+ 	}
+-	return engine.Stats(), true
++	stats := engine.Stats()
++	if stats.FlowUnanswered {
++		fallback.NotifyUnanswered()
++	}
++	return stats, true
+ }
+ 
+-func logTelegramCallDiagnostics(ctx context.Context, direct *telegramCallEngine, logger *slog.Logger) {
++func logTelegramCallDiagnostics(ctx context.Context, direct *telegramCallEngine, tunnel *telegramCallTunnel, logger *slog.Logger) {
+ 	tick := time.NewTicker(2 * time.Second)
+ 	defer tick.Stop()
+ 	var lastTG telegramCallStats
++	var lastWARP tgCallTunnelStats
+ 	first := true
+ 	for {
+-		tg := direct.Stats()
+-		if first || tg != lastTG {
++		tg, warp := direct.Stats(), tunnel.Stats()
++		if first || tg != lastTG || warp != lastWARP {
+ 			logger.Info("telegram_call_diagnostics",
+-				"stun", tg.STUN, "dtls", tg.DTLS, "legacy", tg.Legacy, "directReplies", tg.Replies)
+-			lastTG, first = tg, false
++				"stun", tg.STUN, "dtls", tg.DTLS, "legacy", tg.Legacy, "directReplies", tg.Replies,
++				"relayOpening", warp.Opening, "relayActive", warp.Active,
++				"relayAttempts", warp.Attempts, "relayFailures", warp.Failures,
++				"relayTx", warp.Sent, "relayRx", warp.Received, "relaySendErrors", warp.SendErrors)
++			lastTG, lastWARP, first = tg, warp, false
+ 		}
+ 		select {
+ 		case <-ctx.Done():
