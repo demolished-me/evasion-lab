@@ -150,7 +150,7 @@ func TestMetaReserveKeepsForeignProxy(t *testing.T) {
 	for i := 0; i < metaStallLimit; i++ {
 		r.Stall("instagram.com")
 	}
-	waitMeta(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.refused })
+	waitMeta(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.blocked })
 	if s, _ := pac.Snapshot(); s.AutoConfigURL != "http://corp/proxy.pac" {
 		t.Fatalf("чужой сценарий изменён: %q", s.AutoConfigURL)
 	}
@@ -158,6 +158,23 @@ func TestMetaReserveKeepsForeignProxy(t *testing.T) {
 	if s, _ := pac.Snapshot(); s.AutoConfigURL != "http://corp/proxy.pac" {
 		t.Fatalf("чужой сценарий снят при выходе: %q", s.AutoConfigURL)
 	}
+}
+
+func TestMetaReserveInstallsAfterForeignProxyGone(t *testing.T) {
+	pac := &fakePAC{cur: internetSettings{ProxyEnable: 1, ProxyServer: "127.0.0.1:10809"}}
+	r, _ := newTestMeta(t, pac, &fakeMetaTunnel{})
+	r.foreignRetry = 10 * time.Millisecond
+	for i := 0; i < metaStallLimit; i++ {
+		r.Stall("instagram.com")
+	}
+	waitMeta(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.blocked })
+	if s, _ := pac.Snapshot(); s.AutoConfigURL != "" {
+		t.Fatalf("сценарий поставлен поверх чужого прокси: %q", s.AutoConfigURL)
+	}
+	pac.mu.Lock()
+	pac.cur.ProxyEnable = 0
+	pac.mu.Unlock()
+	waitMeta(t, func() bool { s, _ := pac.Snapshot(); return strings.HasPrefix(s.AutoConfigURL, r.prefix) })
 }
 
 func TestMetaReserveRestoreAndClose(t *testing.T) {

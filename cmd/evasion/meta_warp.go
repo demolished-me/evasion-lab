@@ -62,16 +62,17 @@ type metaDialer interface {
 }
 
 type metaReserve struct {
-	ctx      context.Context
-	domains  []string // домены группы, только они могут уйти в туннель
-	direct   func(context.Context, string, string) (net.Conn, error)
-	open     func(context.Context) (metaDialer, error)
-	settings pacSettings
-	listen   string
-	prefix   string
-	file     string
-	log      *slog.Logger
-	now      func() time.Time
+	ctx          context.Context
+	domains      []string // домены группы, только они могут уйти в туннель
+	direct       func(context.Context, string, string) (net.Conn, error)
+	open         func(context.Context) (metaDialer, error)
+	settings     pacSettings
+	listen       string
+	prefix       string
+	file         string
+	log          *slog.Logger
+	now          func() time.Time
+	foreignRetry time.Duration
 
 	mu        sync.Mutex
 	stalls    map[string][]time.Time
@@ -83,12 +84,16 @@ type metaReserve struct {
 	version   int
 	installed bool
 	refused   bool
+	blocked   bool // в Windows стоит чужой прокси; сценарий ждёт, пока его уберут
 	closed    bool
 }
 
+// metaForeignRetry — как часто проверяется, убран ли чужой прокси из Windows.
+const metaForeignRetry = 20 * time.Second
+
 func newMetaReserve(ctx context.Context, dir string, domains []string, direct func(context.Context, string, string) (net.Conn, error), settings pacSettings, listen string, logger *slog.Logger) *metaReserve {
 	r := &metaReserve{ctx: ctx, direct: direct, settings: settings, listen: listen, prefix: "http://" + listen + "/proxy.pac",
-		file: filepath.Join(dir, metaHostsFile), log: logger, now: time.Now, stalls: map[string][]time.Time{}, until: map[string]time.Time{}}
+		file: filepath.Join(dir, metaHostsFile), log: logger, now: time.Now, stalls: map[string][]time.Time{}, until: map[string]time.Time{}, foreignRetry: metaForeignRetry}
 	for _, d := range domains {
 		if d = strings.ToLower(strings.TrimSuffix(d, ".")); siteHostOK(d) {
 			r.domains = append(r.domains, d)
@@ -355,10 +360,15 @@ func (r *metaReserve) publish() bool {
 	}
 	ours := strings.HasPrefix(current.AutoConfigURL, r.prefix)
 	if (current.AutoConfigURL != "" && !ours) || (current.ProxyEnable != 0 && current.ProxyServer != "") {
-		r.refused = true
-		r.log.Warn("резерв Instagram: в Windows уже настроен свой прокси или сценарий, он не тронут; домены остаются на прямом пути")
+		// Чужой прокси могут выключить (VPN-клиент отключили): тогда сценарий ставится без перезапуска.
+		if !r.blocked {
+			r.blocked = true
+			r.log.Warn("резерв Instagram: в Windows уже настроен свой прокси или сценарий, он не тронут; домены остаются на прямом пути")
+			go r.republish()
+		}
 		return false
 	}
+	r.blocked = false
 	url := ""
 	if len(hosts) > 0 {
 		r.version++
@@ -381,6 +391,27 @@ func (r *metaReserve) publish() bool {
 	}
 	r.installed = url != ""
 	return r.installed
+}
+
+// republish ждёт, пока чужой прокси уберут из Windows, и ставит сценарий.
+func (r *metaReserve) republish() {
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-time.After(r.foreignRetry):
+		}
+		installed := r.publish()
+		r.mu.Lock()
+		done := r.closed || r.refused || !r.blocked
+		r.mu.Unlock()
+		if done {
+			if installed {
+				r.log.Info("резерв Instagram: чужой прокси убран, Instagram и Threads идут через WARP")
+			}
+			return
+		}
+	}
 }
 
 // PAC возвращает сценарий: домены резерва — через локальный прокси, с прямым
