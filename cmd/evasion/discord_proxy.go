@@ -22,6 +22,7 @@ import (
 
 	"github.com/fitting-1c/evasion/internal/core"
 	"github.com/fitting-1c/evasion/internal/discordproxy"
+	"github.com/fitting-1c/evasion/internal/gamefilter"
 	"github.com/fitting-1c/evasion/internal/netbind"
 	"github.com/fitting-1c/evasion/internal/proxy"
 	"github.com/fitting-1c/evasion/internal/windivert"
@@ -187,6 +188,13 @@ func detectBypassRoute(logger *slog.Logger) netbind.Route {
 				return route
 			}
 		}
+		// VPN-клиент с собственным локальным портом не виден ни в маршрутах, ни в
+		// настройках Windows — только как запущенная программа.
+		if clients := gamefilter.SystemImages(vpnClientImages...); len(clients) > 0 {
+			logger.Warn("маршрут по умолчанию: VPN-туннеля нет, запущен VPN-клиент",
+				"клиент", filepath.Base(clients[0]), "по_умолчанию", route.Default.Name)
+			return route
+		}
 		logger.Info("маршрут по умолчанию: стороннего VPN нет",
 			"по_умолчанию", route.Default.Name, "физический", route.Physical.Name)
 		return route
@@ -196,6 +204,9 @@ func detectBypassRoute(logger *slog.Logger) netbind.Route {
 		"vpn", route.Default.Name, "адаптер", route.Physical.Name)
 	return route
 }
+
+// vpnClientImages — программы VPN, работающие через локальный прокси без туннеля.
+var vpnClientImages = []string{"Happ.exe", "v2rayN.exe", "nekoray.exe", "nekobox.exe", "Hiddify.exe", "xray.exe", "sing-box.exe", "mihomo.exe"}
 
 // foreignProxy возвращает сторонний прокси из настроек Windows (адрес или
 // сценарий) или пустую строку. Собственные сценарии Evasion не считаются.

@@ -4,7 +4,6 @@ name: Test
 # шаг workflow Release — сломанный код не превращается в обновление.
 on:
   push:
-    branches-ignore: [main]
   pull_request:
   workflow_call:
 

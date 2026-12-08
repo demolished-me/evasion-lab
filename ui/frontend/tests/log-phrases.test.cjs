@@ -40,3 +40,6 @@ test("a proxy-mode VPN is reported as a foreign proxy, not as no VPN",()=>{
   assert.equal(plain(line("маршрут по умолчанию: VPN-туннеля нет, в Windows включён сторонний прокси","прокси=127.0.0.1:10809 по_умолчанию=Ethernet")),"Включён сторонний прокси");
   assert.equal(plain(line("маршрут по умолчанию: стороннего VPN нет","по_умолчанию=Ethernet физический=Ethernet")),"Сторонний VPN не найден");
 });
+test("a running VPN client without a tunnel is named",()=>{
+  assert.equal(plain(line("маршрут по умолчанию: VPN-туннеля нет, запущен VPN-клиент","клиент=Happ.exe по_умолчанию=Ethernet")),"Запущен Happ: туннеля нет");
+});
