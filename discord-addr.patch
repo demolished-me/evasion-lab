@@ -1,0 +1,550 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index da7575a..51a9bb9 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,6 +16,12 @@
+   папку не удалить вручную. Теперь Evasion при первом запуске другой сборки сам полностью
+   очищает папки `runtime` и `game-runtime` и распаковывает всё заново; занятый файл
+   убирается в сторону и удаляется при следующем запуске. Настройки и список игр сохраняются.
++- **Discord не виснет на «Checking for updates» после обновления.** При обновлении стирался
++  запомненный рабочий адрес Discord, и клиент успевал уйти на адрес, который провайдер
++  замораживает. Теперь адрес переживает обновление, а на первом запуске Discord
++  стартует только после того, как рабочий адрес найден (обычно 1–3 секунды).
++- **Превью YouTube появляются быстрее.** Запомненный рабочий адрес превью тоже переживает
++  обновление, а на первом запуске адреса проверяются одновременно, а не по очереди.
+ 
+ ## Большое обновление: только выбранные сервисы, локальный обход, WARP по списку
+ 
+diff --git a/cmd/evasion/discord_addr.go b/cmd/evasion/discord_addr.go
+index 1470173..c73d515 100644
+--- a/cmd/evasion/discord_addr.go
++++ b/cmd/evasion/discord_addr.go
+@@ -39,6 +39,12 @@ const (
+ 	discordAddrKeep = 7 * 24 * time.Hour
+ )
+ 
++// discordAddrFirstWait — сколько соединение клиента ждёт первого итога
++// подбора, когда рабочий адрес ещё не известен (первый запуск, очищенное
++// состояние). Без ожидания оно уходит на случайный адрес, а застрявшее на
++// замороженном клиент повторяет нескоро и висит на «Checking for updates».
++var discordAddrFirstWait = 8 * time.Second
++
+ // discordAddrPath — адреса, с которых загрузка дошла в прошлый раз: следующий
+ // запуск ведёт клиента на них сразу, не дожидаясь новой проверки.
+ var discordAddrPath = filepath.Join(defaultStateDir, "discord-addr.json")
+@@ -96,10 +102,27 @@ type discordAddrPicker struct {
+ 	refused map[string]time.Time
+ 	warned  map[string]bool
+ 	wake    chan struct{}
++	// settled закрывается, когда известен первый итог: адрес взят из файла,
++	// найден проверкой либо первая проверка закончилась без него.
++	settled    chan struct{}
++	settleOnce sync.Once
++}
++
++func (p *discordAddrPicker) settle() { p.settleOnce.Do(func() { close(p.settled) }) }
++
++// awaitFirst придерживает соединение до первого итога подбора.
++func (p *discordAddrPicker) awaitFirst(ctx context.Context) {
++	timer := time.NewTimer(discordAddrFirstWait)
++	defer timer.Stop()
++	select {
++	case <-p.settled:
++	case <-timer.C:
++	case <-ctx.Done():
++	}
+ }
+ 
+ func newDiscordAddrPicker(base netbind.DialContextFunc, logger *slog.Logger) *discordAddrPicker {
+-	p := &discordAddrPicker{base: base, log: logger, served: make(map[string]bool), refused: make(map[string]time.Time), warned: make(map[string]bool), wake: make(chan struct{}, 1)}
++	p := &discordAddrPicker{base: base, log: logger, served: make(map[string]bool), refused: make(map[string]time.Time), warned: make(map[string]bool), wake: make(chan struct{}, 1), settled: make(chan struct{})}
+ 	p.lookup = func(ctx context.Context, host string) ([]string, error) {
+ 		addrs, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+ 		out := make([]string, 0, len(addrs))
+@@ -223,6 +246,9 @@ func (p *discordAddrPicker) adopt(ctx context.Context, good []string, save bool)
+ 		p.served = make(map[string]bool)
+ 	}
+ 	p.mu.Unlock()
++	if len(good) > 0 {
++		p.settle()
++	}
+ 	if !changed && !repin {
+ 		return false
+ 	}
+@@ -316,6 +342,7 @@ func (p *discordAddrPicker) restore() {
+ 	p.mu.Lock()
+ 	p.good, p.known, p.restored = saved.Addrs, saved.Known, true
+ 	p.mu.Unlock()
++	p.settle()
+ 	// Закрепление в hosts возвращается сразу: обновлятор Discord идёт мимо
+ 	// локального прокси и берёт адрес оттуда.
+ 	if p.pin != nil {
+@@ -369,6 +396,7 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 		return false
+ 	}
+ 	p.adopt(ctx, good, true)
++	p.settle()
+ 	if len(good) == 0 && p.path != "" {
+ 		_ = os.Remove(p.path)
+ 	}
+@@ -388,6 +416,7 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ }
+ 
+ func (p *discordAddrPicker) run(ctx context.Context) {
++	defer p.settle()
+ 	if p.unpin != nil {
+ 		defer p.unpin()
+ 	}
+@@ -436,6 +465,7 @@ func (p *discordAddrPicker) dial(ctx context.Context, network, addr string) (net
+ 	if err != nil || !discordAddrPorts[port] || !discordAddrHost(host) || net.ParseIP(host) != nil {
+ 		return p.base(ctx, network, addr)
+ 	}
++	p.awaitFirst(ctx)
+ 	p.mu.Lock()
+ 	good := append([]string(nil), p.good...)
+ 	p.mu.Unlock()
+diff --git a/cmd/evasion/discord_addr_test.go b/cmd/evasion/discord_addr_test.go
+index 64f53d7..ec4c794 100644
+--- a/cmd/evasion/discord_addr_test.go
++++ b/cmd/evasion/discord_addr_test.go
+@@ -7,6 +7,7 @@ import (
+ 	"strings"
+ 	"sync"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/fitting-1c/evasion/internal/hosts"
+ )
+@@ -148,3 +149,43 @@ func TestDiscordAddrCarriesVoiceSignallingWhenAddressServesIt(t *testing.T) {
+ 		t.Fatalf("voice signalling on an alternate port dialed %s", got)
+ 	}
+ }
++
++// Пока первый итог подбора не известен, соединение клиента ждёт его, а не
++// уходит на случайный адрес: на замороженном клиент виснет на проверке обновлений.
++func TestDiscordAddrClientWaitsForFirstPick(t *testing.T) {
++	old := discordAddrFirstWait
++	discordAddrFirstWait = 5 * time.Second
++	t.Cleanup(func() { discordAddrFirstWait = old })
++	f := newAddrFixture(map[string][]string{"discord.com": {"162.159.128.233", "162.159.136.232"}},
++		map[string]bool{"162.159.136.232": true}, map[string]bool{"162.159.136.232|discord.com": true})
++	done := make(chan string, 1)
++	go func() { done <- f.dial("discord.com:443") }()
++	select {
++	case got := <-done:
++		t.Fatalf("соединение ушло до подбора на %s", got)
++	case <-time.After(150 * time.Millisecond):
++	}
++	if !f.p.scan(context.Background()) {
++		t.Fatal("подбор не нашёл рабочий адрес")
++	}
++	select {
++	case got := <-done:
++		if got != "162.159.136.232:443" {
++			t.Fatalf("после подбора соединение ушло на %s", got)
++		}
++	case <-time.After(3 * time.Second):
++		t.Fatal("соединение не продолжилось после подбора")
++	}
++}
++
++func TestDiscordAddrClientDoesNotWaitWithoutAnyWorkingAddress(t *testing.T) {
++	f := newAddrFixture(map[string][]string{"discord.com": {"162.159.128.233"}}, nil, nil)
++	f.p.scan(context.Background())
++	started := time.Now()
++	if got := f.dial("discord.com:443"); got != "discord.com:443" {
++		t.Fatalf("без рабочих адресов соединение ушло на %s", got)
++	}
++	if time.Since(started) > time.Second {
++		t.Fatal("соединение ждало после завершённой проверки")
++	}
++}
+diff --git a/cmd/evasion/youtube_auto_test.go b/cmd/evasion/youtube_auto_test.go
+index 8749a5f..0c553f6 100644
+--- a/cmd/evasion/youtube_auto_test.go
++++ b/cmd/evasion/youtube_auto_test.go
+@@ -10,6 +10,7 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"sync/atomic"
++	"sync"
+ 	"testing"
+ 	"time"
+ 
+@@ -868,6 +869,7 @@ func TestYouTubeImageScanFailureKeepsProfiles(t *testing.T) {
+ func TestYouTubeImagePinnedToWorkingAddressWhenNoProfileHelps(t *testing.T) {
+ 	a, _ := recoveryFixture(t)
+ 	applied, cleared := "", 0
++	var triedMu sync.Mutex
+ 	var tried []string
+ 	a.imagePin = &youtubeImagePin{
+ 		lookup: func(_ context.Context, host string) []string {
+@@ -879,7 +881,12 @@ func TestYouTubeImagePinnedToWorkingAddressWhenNoProfileHelps(t *testing.T) {
+ 			}
+ 			return nil
+ 		},
+-		works: func(_ context.Context, ip string) bool { tried = append(tried, ip); return ip == "10.0.0.2" },
++		works: func(_ context.Context, ip string) bool {
++			triedMu.Lock()
++			tried = append(tried, ip)
++			triedMu.Unlock()
++			return ip == "10.0.0.2" || ip == "10.0.0.3"
++		},
+ 		apply: func(ip string) error { applied = ip; return nil },
+ 		clear: func() { cleared++ },
+ 	}
+@@ -888,7 +895,8 @@ func TestYouTubeImagePinnedToWorkingAddressWhenNoProfileHelps(t *testing.T) {
+ 	}
+ 	a.round(context.Background())
+ 	a.round(context.Background())
+-	if applied != "10.0.0.2" || len(tried) != 2 || a.state.Phase != "recovered" || a.p.current() != "current" || a.p.imageProfile() != "" {
++	// Адреса проверяются разом, но берётся первый годный по порядку списка.
++	if applied != "10.0.0.2" || a.state.Phase != "recovered" || a.p.current() != "current" || a.p.imageProfile() != "" {
+ 		t.Fatalf("applied=%q tried=%v phase=%q", applied, tried, a.state.Phase)
+ 	}
+ 	before := cleared
+diff --git a/cmd/evasion/youtube_image_addr.go b/cmd/evasion/youtube_image_addr.go
+index a24161d..f7c5ce1 100644
+--- a/cmd/evasion/youtube_image_addr.go
++++ b/cmd/evasion/youtube_image_addr.go
+@@ -25,6 +25,8 @@ const (
+ 	youtubeImageHost    = "i.ytimg.com"
+ 	youtubeImageBlockID = "youtube-image"
+ 	youtubeImageURL     = "https://i.ytimg.com/vi/M7lc1UVf-VE/default.jpg"
++	// youtubeImageParallel — сколько адресов превью проверяется одновременно.
++	youtubeImageParallel = 8
+ )
+ 
+ // youtubeImageSources — узлы, чьи адреса пробуются для превью: сначала свои,
+@@ -126,38 +128,86 @@ func newYouTubeImagePin(p *youtubeMux, logger *slog.Logger) *youtubeImagePin {
+ func (y *youtubeImagePin) pin(ctx context.Context) bool {
+ 	// Пока блок стоит, DNS отдаёт для узла превью только закреплённый адрес.
+ 	y.clear()
++	type candidate struct{ ip, host string }
+ 	seen := map[string]bool{}
+-	var tried []string
++	var list []candidate
+ 	for _, host := range youtubeImageSources {
+ 		for _, ip := range y.lookup(ctx, host) {
+-			if seen[ip] {
+-				continue
+-			}
+-			seen[ip] = true
+-			if ctx.Err() != nil {
+-				return false
+-			}
+-			if !y.works(ctx, ip) {
+-				tried = append(tried, ip)
+-				continue
++			if !seen[ip] {
++				seen[ip] = true
++				list = append(list, candidate{ip, host})
+ 			}
+-			if err := y.apply(ip); err != nil {
+-				if y.log != nil {
+-					y.log.Warn("YouTube: рабочий адрес превью найден, но hosts закрыт для записи", "адрес", ip, "err", err)
+-				}
+-				return false
++		}
++	}
++	if ctx.Err() != nil {
++		return false
++	}
++	// Адреса проверяются разом: негодный отвечает только по тайм-ауту, и
++	// проверка по очереди оставляла превью пустыми больше минуты. Берётся
++	// первый годный по порядку списка — свои адреса узла идут раньше чужих.
++	type verdict struct {
++		i  int
++		ok bool
++	}
++	probeCtx, stop := context.WithCancel(ctx)
++	defer stop()
++	results := make(chan verdict, len(list))
++	slots := make(chan struct{}, youtubeImageParallel)
++	for i, c := range list {
++		go func() {
++			select {
++			case slots <- struct{}{}:
++				defer func() { <-slots }()
++			case <-probeCtx.Done():
++				results <- verdict{i, false}
++				return
+ 			}
+-			if y.path != "" {
+-				if data, err := json.Marshal(youtubeImageSaved{Addr: ip, At: time.Now().UTC()}); err == nil {
+-					_ = os.WriteFile(y.path, data, 0o644)
+-				}
++			results <- verdict{i, y.works(probeCtx, c.ip)}
++		}()
++	}
++	state := make([]int8, len(list)) // 0 — идёт, 1 — годен, -1 — нет
++	picked := -1
++	for done := 0; done < len(list) && picked < 0; done++ {
++		v := <-results
++		state[v.i] = -1
++		if v.ok {
++			state[v.i] = 1
++		}
++		for i := 0; i < len(list) && state[i] != 0; i++ {
++			if state[i] == 1 {
++				picked = i
++				break
+ 			}
++		}
++	}
++	stop()
++	if ctx.Err() != nil {
++		return false
++	}
++	var tried []string
++	for i, c := range list {
++		if state[i] == -1 && (picked < 0 || i < picked) {
++			tried = append(tried, c.ip)
++		}
++	}
++	if picked >= 0 {
++		ip, host := list[picked].ip, list[picked].host
++		if err := y.apply(ip); err != nil {
+ 			if y.log != nil {
+-				y.log.Info("YouTube: превью закреплены за адресом, с которого картинка скачалась",
+-					"узел", youtubeImageHost, "адрес", ip, "взят_у", host, "не_прошли", strings.Join(tried, ", "))
++				y.log.Warn("YouTube: рабочий адрес превью найден, но hosts закрыт для записи", "адрес", ip, "err", err)
+ 			}
+-			return true
++			return false
++		}
++		if y.path != "" {
++			if data, err := json.Marshal(youtubeImageSaved{Addr: ip, At: time.Now().UTC()}); err == nil {
++				_ = os.WriteFile(y.path, data, 0o644)
++			}
++		}
++		if y.log != nil {
++			y.log.Info("YouTube: превью закреплены за адресом, с которого картинка скачалась",
++				"узел", youtubeImageHost, "адрес", ip, "взят_у", host, "не_прошли", strings.Join(tried, ", "))
+ 		}
++		return true
+ 	}
+ 	if y.log != nil {
+ 		y.log.Warn("YouTube: превью не скачались ни с одного адреса", "не_прошли", strings.Join(tried, ", "))
+diff --git a/ui/app.go b/ui/app.go
+index f87ba02..b80a07f 100644
+--- a/ui/app.go
++++ b/ui/app.go
+@@ -264,7 +264,7 @@ func (a *App) startEngineLocked(opts StartOptions, suppressDiscordRestart bool)
+ 	a.settingsMu.Lock()
+ 	a.conflicts = conflicts
+ 	a.settingsMu.Unlock()
+-	if err := extractPayload(l); err != nil {
++	if err := installPayload(l); err != nil {
+ 		return err
+ 	}
+ 	if err := prepareEngine(l); err != nil {
+@@ -296,7 +296,11 @@ func (a *App) startEngineLocked(opts StartOptions, suppressDiscordRestart bool)
+ 		}
+ 		a.engine.setDiscord("Перезапускаю Discord…")
+ 		at := time.Now()
+-		result := discordResult(restartDiscord(a.engine.discordProxyAddress()))
++		proxyAddress, force := a.engine.discordProxyAddress()
++		if proxyAddress != "" && !force {
++			awaitDiscordAddress(filepath.Join(l.Base, "state", discordAddrFile), time.Now(), discordAddrWait, 100*time.Millisecond)
++		}
++		result := discordResult(restartDiscord(proxyAddress, force))
+ 		a.engine.setDiscord(result)
+ 		a.engine.note(fmt.Sprintf("Запуск: Discord перезапущен за %d мс. %s", time.Since(at).Milliseconds(), result))
+ 	}()
+@@ -328,6 +332,42 @@ func (a *App) stopEngine() error {
+ 	return a.engine.stop()
+ }
+ 
++const (
++	discordAddrFile = "discord-addr.json"
++	// discordAddrWait — сколько запуск Discord ждёт первый рабочий адрес.
++	discordAddrWait = 8 * time.Second
++	// discordAddrFresh совпадает со сроком, который движок доверяет файлу.
++	discordAddrFresh = 7 * 24 * time.Hour
++)
++
++// awaitDiscordAddress ждёт, пока движок запишет рабочий адрес Discord. Модуль
++// обновления Discord берёт адрес из hosts, куда движок закрепляет его перед
++// записью файла: клиент, запущенный раньше, уходит на замороженный адрес и
++// виснет на «Checking for updates». Файл прошлого запуска годится сразу.
++func awaitDiscordAddress(path string, now time.Time, limit, every time.Duration) bool {
++	for deadline := now.Add(limit); ; {
++		if discordAddressKnown(path, time.Now()) {
++			return true
++		}
++		if !time.Now().Before(deadline) {
++			return false
++		}
++		time.Sleep(every)
++	}
++}
++
++func discordAddressKnown(path string, now time.Time) bool {
++	data, err := os.ReadFile(path)
++	if err != nil {
++		return false
++	}
++	var saved struct {
++		Addrs []string  `json:"addrs"`
++		At    time.Time `json:"at"`
++	}
++	return json.Unmarshal(data, &saved) == nil && len(saved.Addrs) > 0 && now.Sub(saved.At) <= discordAddrFresh
++}
++
+ // RestartDiscord — ручной перезапуск клиента с выключенным DoH.
+ func (a *App) RestartDiscord() string {
+ 	msg := discordResult(restartDiscord(a.engine.discordProxyAddress()))
+diff --git a/ui/fresh_start.go b/ui/fresh_start.go
+index 2a2ffdd..d04d8e5 100644
+--- a/ui/fresh_start.go
++++ b/ui/fresh_start.go
+@@ -22,10 +22,15 @@ const installedVersionFile = "installed-version"
+ 
+ // freshStateKeep — файлы state\, которые переживают обновление.
+ var freshStateKeep = map[string]bool{
+-	"warp-albion.json":  true,
+-	"system.json":       true,
+-	"engine.lock":       true,
+-	"engine.lock.guard": true,
++	"warp-albion.json": true,
++	// Рабочие адреса Discord и превью YouTube: без них после обновления клиент
++	// Discord уходит на замороженный адрес и виснет на проверке обновлений, а
++	// превью пусты, пока адрес не подобран заново.
++	discordAddrFile:           true,
++	"youtube-image-addr.json": true,
++	"system.json":             true,
++	"engine.lock":             true,
++	"engine.lock.guard":       true,
+ }
+ 
+ // freshRuntimeKeep — что остаётся в runtime\: WinDivert (драйвер может быть
+diff --git a/ui/fresh_start_test.go b/ui/fresh_start_test.go
+index 71d55b1..7878051 100644
+--- a/ui/fresh_start_test.go
++++ b/ui/fresh_start_test.go
+@@ -20,7 +20,7 @@ func TestCleanDataAfterUpdateKeepsSettings(t *testing.T) {
+ 	}
+ 	keep := []string{"launch-settings.json", "game-filter.json", "telegram-proxy.json", customIPsFile, "reports/settings.json", "reports/outbox/1.json",
+ 		"Evasion.exe", "Evasion.exe.old", ".evasion-update-1234/ready",
+-		"runtime/WinDivert.dll", "state/warp-albion.json", "state/system.json", "state/engine.lock.guard"}
++		"runtime/WinDivert.dll", "state/warp-albion.json", "state/discord-addr.json", "state/youtube-image-addr.json", "state/system.json", "state/engine.lock.guard"}
+ 	gone := []string{"state/rotation.json", "state/events.jsonl", "state/youtube-known-good.json", "state/warp-hosts.json", "state/warp.json", "game-route.dat", "runtime/xray.exe",
+ 		"telegram-routes-abc.json", "youtube-profile-abc.json", "crash.log", "session.json", "game-runtime/state/gamefilter.json", "config.json", "icon.png", "telegram-disconnects.jsonl", "runtime/evasion.exe", "runtime/old-tool/bin/tool.exe"}
+ 	for _, f := range append(append([]string{}, keep...), gone...) {
+@@ -147,3 +147,44 @@ func TestSweepUpdateLeftovers(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestAwaitDiscordAddress(t *testing.T) {
++	path := filepath.Join(t.TempDir(), discordAddrFile)
++	started := time.Now()
++	if awaitDiscordAddress(path, started, 150*time.Millisecond, 10*time.Millisecond) {
++		t.Fatal("адрес признан известным без файла")
++	}
++	if time.Since(started) < 150*time.Millisecond {
++		t.Fatal("ожидание кончилось раньше срока")
++	}
++
++	stamp := func(at time.Time) string {
++		return `{"addrs":["162.159.136.232"],"at":"` + at.UTC().Format(time.RFC3339) + `"}`
++	}
++	write(t, path, stamp(time.Now().Add(-2*discordAddrFresh)))
++	if discordAddressKnown(path, time.Now()) {
++		t.Fatal("устаревший адрес признан годным")
++	}
++	write(t, path, `{"addrs":[],"at":"`+time.Now().UTC().Format(time.RFC3339)+`"}`)
++	if discordAddressKnown(path, time.Now()) {
++		t.Fatal("пустой список признан годным")
++	}
++
++	// Адрес прошлого запуска: Discord стартует без задержки.
++	write(t, path, stamp(time.Now().Add(-time.Hour)))
++	started = time.Now()
++	if !awaitDiscordAddress(path, started, 5*time.Second, 10*time.Millisecond) || time.Since(started) > time.Second {
++		t.Fatal("известный адрес заставил ждать")
++	}
++
++	// Адрес появляется во время ожидания.
++	_ = os.Remove(path)
++	go func() {
++		time.Sleep(60 * time.Millisecond)
++		_ = os.WriteFile(path, []byte(stamp(time.Now())), 0o644)
++	}()
++	started = time.Now()
++	if !awaitDiscordAddress(path, started, 5*time.Second, 10*time.Millisecond) || time.Since(started) > 2*time.Second {
++		t.Fatal("появившийся адрес не замечен")
++	}
++}
+diff --git a/ui/gamefilter.go b/ui/gamefilter.go
+index 2e1c322..36ec2d2 100644
+--- a/ui/gamefilter.go
++++ b/ui/gamefilter.go
+@@ -392,7 +392,7 @@ func (a *App) startGameFilterLocked() error {
+ 	if !a.engine.active() {
+ 		resetWinDivertDrivers(filepath.Join(l.Runtime, payloadDivertSys))
+ 	}
+-	if err = extractPayload(l); err != nil {
++	if err = installPayload(l); err != nil {
+ 		return err
+ 	}
+ 	if err = a.games.start(l, StartOptions{Voice: "off", Quic: "off"}, gameStartArgs...); err != nil {
+diff --git a/ui/payload.go b/ui/payload.go
+index 10c4db3..495a197 100644
+--- a/ui/payload.go
++++ b/ui/payload.go
+@@ -107,12 +107,30 @@ func resolveLayout() (layout, error) {
+ // errNoEngine — сборка без встроенного движка (собрана голым `wails build`).
+ var errNoEngine = errors.New("движок не встроен в эту сборку: соберите Evasion.exe через ui\\build-and-run.bat")
+ 
+-// extractPayload раскладывает встроенный пакет в runtime\.
++// installPayload готовит папку движка перед его запуском. Если папку
++// распаковала другая сборка Evasion (другой отпечаток пакета), она очищается
++// целиком и распаковывается заново: после обновления в ней не остаётся ни
++// одного файла прошлой версии. Вызывать, только когда движок из этой папки
++// остановлен.
++func installPayload(l layout) error {
++	if err := os.MkdirAll(l.Runtime, 0o755); err != nil {
++		return fmt.Errorf("не удалось создать %s: %w", l.Runtime, err)
++	}
++	fresh := beginRuntime(l.Runtime, payloadStamp())
++	if err := extractPayload(l); err != nil {
++		return err
++	}
++	if fresh {
++		// Не записался — очистка повторится при следующем запуске.
++		_ = writeAtomic(filepath.Join(l.Runtime, payloadStampFile), []byte(payloadStamp()))
++	}
++	return nil
++}
++
++// extractPayload раскладывает встроенный пакет в runtime\, ничего не удаляя:
++// его вызывают и при работающем движке (диагностика, подбор).
+ //
+ // Политика по файлам:
+-//   - если папку распаковала другая сборка Evasion (другой отпечаток пакета),
+-//     она очищается целиком и распаковывается заново: после обновления в ней
+-//     не остаётся ни одного файла прошлой версии;
+ //   - evasion.exe и config.json перезаписываются, если отличаются;
+ //   - WinDivert.dll/.sys пишутся только если их нет. Так между обновлениями
+ //     файлы можно заменить своей сборкой (LGPLv3 требует заменяемости).
+@@ -124,7 +142,6 @@ func extractPayload(l layout) error {
+ 	if err := os.MkdirAll(l.Runtime, 0o755); err != nil {
+ 		return fmt.Errorf("не удалось создать %s: %w", l.Runtime, err)
+ 	}
+-	fresh := beginRuntime(l.Runtime, payloadStamp())
+ 	if err := writeIfChanged(l.Engine, engine); err != nil {
+ 		return fmt.Errorf("не удалось обновить %s (не запущен ли движок отдельно?): %w", l.Engine, err)
+ 	}
+@@ -142,10 +159,6 @@ func extractPayload(l layout) error {
+ 			return err
+ 		}
+ 	}
+-	if fresh {
+-		// Не записался — очистка повторится при следующем запуске.
+-		_ = writeAtomic(filepath.Join(l.Runtime, payloadStampFile), []byte(payloadStamp()))
+-	}
+ 	if runtime.GOOS != "windows" {
+ 		return nil
+ 	}
