@@ -169,6 +169,9 @@ func albionProbe(ctx context.Context, tn albionTunnel) error {
 	return err
 }
 
+// errWARPYield — канал опущен, потому что его потоки должны идти своим путём.
+var errWARPYield = errors.New("канал уступил стороннему VPN")
+
 // warpUDPRoute описывает UDP-канал одного приложения через WARP: чьи потоки
 // и к каким адресам в него уходят. Остальной трафик машины канал не трогает.
 type warpUDPRoute struct {
@@ -185,6 +188,9 @@ type warpUDPRoute struct {
 	// carried вызывается, когда потоки начали идти через туннель или туннель
 	// сменился: внешний адрес клиента стал другим.
 	carried func()
+	// yield сообщает, что канал пора опустить: потоки приложения должны идти
+	// своим путём (включён сторонний VPN). nil — канал не уступает.
+	yield func() bool
 }
 
 func albionWARPRoute(dir string, exes, images []string) warpUDPRoute {
@@ -284,6 +290,9 @@ func warpUDPSession(ctx context.Context, r warpUDPRoute, logger *slog.Logger) er
 			}
 			logger.Info(r.label+": "+r.moved, "пир", res.tn.Endpoint(), "без_связи_мс", time.Since(lostAt).Milliseconds(), "повторено_пакетов", replayed)
 		case <-tick.C:
+			if r.yield != nil && r.yield() {
+				return errWARPYield
+			}
 			running := r.running()
 			if len(running) > 0 {
 				seen = time.Now()

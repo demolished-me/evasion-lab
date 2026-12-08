@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/fitting-1c/evasion/internal/enginelock"
 	"github.com/fitting-1c/evasion/internal/gamefilter"
+	"github.com/fitting-1c/evasion/internal/netbind"
 	"github.com/fitting-1c/evasion/internal/tunnel"
 )
 
@@ -46,6 +48,7 @@ func discordVoiceWARPRoute(dir string, images []string) warpUDPRoute {
 		open: func(ctx context.Context, logger *slog.Logger) (*tunnel.Tunnel, error) {
 			return openUDPWARP(ctx, dir, discordVoiceWARPStateFile, discordVoiceWARPProfileFile, logger)
 		},
+		yield:    externalVPNActive(),
 		filter:   discordVoiceWARPFilter,
 		priority: discordVoiceWARPPriority,
 		// Голосовой сервер запомнил внешний адрес клиента по прежнему пути:
@@ -58,6 +61,28 @@ func discordVoiceWARPRoute(dir string, images []string) warpUDPRoute {
 	}
 }
 
+// externalVPNActive возвращает проверку «включён сторонний VPN». Маршруты
+// читаются не чаще раза в 3 секунды; при ошибке чтения ответ прежний.
+func externalVPNActive() func() bool {
+	var (
+		mu     sync.Mutex
+		at     time.Time
+		active bool
+	)
+	return func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(at) < 3*time.Second {
+			return active
+		}
+		at = time.Now()
+		if route, err := netbind.Detect(); err == nil {
+			active = route.Tunnel
+		}
+		return active
+	}
+}
+
 func runDiscordVoiceWARP(ctx context.Context, dir string, logger *slog.Logger) error {
 	lock, err := acquireStateLock(dir, discordVoiceWARPLock, "discord-voice-route", 0)
 	if err != nil {
@@ -67,9 +92,10 @@ func runDiscordVoiceWARP(ctx context.Context, dir string, logger *slog.Logger) e
 
 	logger.Info("голос Discord: канал WARP включён, жду запуск клиента")
 	registerWait := albionRegisterRetry
+	vpn := externalVPNActive()
 	for ctx.Err() == nil {
 		images := gamefilter.SystemImages(discordVoiceClients...)
-		if len(images) == 0 {
+		if len(images) == 0 || vpn() {
 			albionSleep(ctx, 2*time.Second)
 			continue
 		}
@@ -77,6 +103,11 @@ func runDiscordVoiceWARP(ctx context.Context, dir string, logger *slog.Logger) e
 		switch {
 		case err == nil:
 			registerWait = albionRegisterRetry
+		case errors.Is(err, errWARPYield):
+			logger.Info("голос Discord: включён сторонний VPN, туннель WARP опущен, звук идёт через VPN")
+			if reconnect := voiceReconnect.Load(); reconnect != nil {
+				(*reconnect)()
+			}
 		case errors.Is(err, errWARPRegister):
 			logger.Warn("голос Discord: устройство WARP не зарегистрировано, звук пока идёт напрямую", "err", err, "повтор_через", registerWait.String())
 			albionSleep(ctx, registerWait)

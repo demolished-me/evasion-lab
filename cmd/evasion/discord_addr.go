@@ -272,10 +272,20 @@ func (p *discordAddrPicker) servesCached(ctx context.Context, ip, host string) b
 	ok = p.serves(ctx, ip, host)
 	if ctx.Err() == nil {
 		p.mu.Lock()
+		if len(p.refused) >= 1024 {
+			for k, at := range p.refused {
+				if time.Since(at) >= discordAddrRefusal {
+					delete(p.refused, k)
+				}
+			}
+		}
 		if ok {
+			if len(p.served) >= 4096 {
+				p.served = make(map[string]bool)
+			}
 			p.served[key] = true
 			delete(p.refused, key)
-		} else if len(p.refused) < 4096 {
+		} else if len(p.refused) < 1024 {
 			p.refused[key] = time.Now()
 		}
 		p.mu.Unlock()
@@ -299,7 +309,7 @@ func (p *discordAddrPicker) restore() {
 		return
 	}
 	for _, ip := range append(append([]string(nil), saved.Addrs...), saved.Known...) {
-		if addr := net.ParseIP(ip); addr == nil || addr.To4() == nil {
+		if !discordAddrPublic(ip) {
 			return
 		}
 	}
@@ -312,7 +322,7 @@ func (p *discordAddrPicker) restore() {
 		var entries []hosts.Entry
 		for _, host := range discordAddrOwnHosts {
 			ip := saved.Pinned[host]
-			if addr := net.ParseIP(ip); addr != nil && addr.To4() != nil {
+			if discordAddrPublic(ip) {
 				entries = append(entries, hosts.Entry{IP: ip, Host: host})
 			}
 		}
@@ -323,6 +333,13 @@ func (p *discordAddrPicker) restore() {
 	if p.log != nil {
 		p.log.Info("подбор адреса Discord: взяты адреса прошлого запуска, проверка идёт", "адреса", strings.Join(saved.Addrs, ", "))
 	}
+}
+
+// discordAddrPublic отсекает из файла состояния всё, кроме внешних адресов
+// IPv4: запись в hosts не должна увести узел на локальный адрес.
+func discordAddrPublic(ip string) bool {
+	addr := net.ParseIP(ip)
+	return addr != nil && addr.To4() != nil && addr.IsGlobalUnicast() && !addr.IsPrivate()
 }
 
 func (p *discordAddrPicker) scan(ctx context.Context) bool {

@@ -175,7 +175,8 @@ func (o *Owners) refresh() {
 	// A game stays covered after the launcher that started it has exited.
 	for _, p := range processes {
 		k, ok := o.kept[p.pid]
-		if !ok || selected[p.pid] != "" || o.options.protected(p.name) {
+		// A system set covers only the processes it names.
+		if o.options.System || !ok || selected[p.pid] != "" || o.options.protected(p.name) {
 			continue
 		}
 		if image, created := processIdentity(p.pid); created != 0 && created == k.created && strings.EqualFold(image, k.image) {
@@ -189,7 +190,7 @@ func (o *Owners) refresh() {
 	for range 8 {
 		changed := false
 		for _, p := range processes {
-			if selected[p.pid] != "" || p.parent == p.pid || selected[p.parent] == "" || o.options.protected(p.name) {
+			if o.options.System || selected[p.pid] != "" || p.parent == p.pid || selected[p.parent] == "" || o.options.protected(p.name) {
 				continue
 			}
 			image := images[p.pid]
