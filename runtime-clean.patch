@@ -1,0 +1,472 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9d3e53a..da7575a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,6 +11,11 @@
+ - **Свой список IP работает на всех портах.** Его фильтр был записан с той же ошибкой и
+   молча включался только для HTTPS.
+ - Добавлен тест, который не пропускает в выпуск фильтр с такой записью.
++- **Папка движка очищается при обновлении.** Раньше в ней оставались файлы прошлой версии
++  (драйвер WinDivert, занятый старый движок), и новая версия могла не запуститься, пока
++  папку не удалить вручную. Теперь Evasion при первом запуске другой сборки сам полностью
++  очищает папки `runtime` и `game-runtime` и распаковывает всё заново; занятый файл
++  убирается в сторону и удаляется при следующем запуске. Настройки и список игр сохраняются.
+ 
+ ## Большое обновление: только выбранные сервисы, локальный обход, WARP по списку
+ 
+diff --git a/ui/fresh_start.go b/ui/fresh_start.go
+index 46927f3..2a2ffdd 100644
+--- a/ui/fresh_start.go
++++ b/ui/fresh_start.go
+@@ -6,6 +6,7 @@ import (
+ 	"runtime"
+ 	"slices"
+ 	"strings"
++	"time"
+ )
+ 
+ // При обычном запуске другой версии Evasion начинает с чистого листа: папка данных
+@@ -68,6 +69,7 @@ func cleanStartupData(dir, version, exe string, args []string) bool {
+ 		}
+ 	}
+ 	cleanVerifiedUpdateBackup(exe)
++	sweepUpdateLeftovers(exe, time.Now())
+ 	return cleanDataAfterUpdate(dir, version, exe)
+ }
+ 
+@@ -116,6 +118,43 @@ func cleanDataAfterUpdate(dir, version, exe string) bool {
+ 	return true
+ }
+ 
++// staleUpdateAge — возраст, после которого папка загрузки обновления считается
++// брошенной: загрузка и проверка новой копии укладываются в минуты.
++const staleUpdateAge = time.Hour
++
++// sweepUpdateLeftovers убирает рядом с Evasion.exe то, что осталось от
++// оборванных обновлений: брошенные папки загрузки и резервную копию без
++// хозяина. Пока рядом есть свежая папка загрузки, обновление может ещё идти,
++// и резервная копия нужна ему для отката.
++func sweepUpdateLeftovers(exe string, now time.Time) {
++	if exe == "" {
++		return
++	}
++	dir := filepath.Dir(exe)
++	entries, err := os.ReadDir(dir)
++	if err != nil {
++		return
++	}
++	pending := false
++	for _, e := range entries {
++		if !e.IsDir() || !isUpdateStageName(e.Name()) {
++			continue
++		}
++		info, err := e.Info()
++		if err != nil || now.Sub(info.ModTime()) < staleUpdateAge || os.RemoveAll(filepath.Join(dir, e.Name())) != nil {
++			pending = true
++		}
++	}
++	if pending {
++		return
++	}
++	// Работающий наблюдатель обновления запущен из .old: Windows не даст
++	// удалить его файл, и откат останется возможен.
++	for _, suffix := range []string{".old", ".old" + updateVerifiedSuffix, ".new"} {
++		_ = os.Remove(exe + suffix)
++	}
++}
++
+ func writeInstalledVersion(dir, version string) error {
+ 	if err := os.MkdirAll(dir, 0o755); err != nil {
+ 		return err
+diff --git a/ui/fresh_start_test.go b/ui/fresh_start_test.go
+index d9fef57..71d55b1 100644
+--- a/ui/fresh_start_test.go
++++ b/ui/fresh_start_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"testing"
++	"time"
+ )
+ 
+ func TestCleanDataAfterUpdateKeepsSettings(t *testing.T) {
+@@ -107,3 +108,42 @@ func TestVerifiedUpdateDoesNotWipeNewRoutingStateOnRestart(t *testing.T) {
+ 		t.Fatalf("routing state = %q (%v)", b, err)
+ 	}
+ }
++
++func TestSweepUpdateLeftovers(t *testing.T) {
++	now := time.Now()
++	setup := func(stageAge time.Duration) (string, string) {
++		dir := t.TempDir()
++		exe := filepath.Join(dir, "Evasion.exe")
++		stage := filepath.Join(dir, updateDirPrefix+"1234")
++		write(t, filepath.Join(stage, "download.exe"), "partial")
++		for _, p := range []string{exe, exe + ".old", exe + ".new", filepath.Join(dir, "notes.txt")} {
++			write(t, p, "x")
++		}
++		if err := os.Chtimes(stage, now.Add(-stageAge), now.Add(-stageAge)); err != nil {
++			t.Fatal(err)
++		}
++		return exe, stage
++	}
++	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
++
++	exe, stage := setup(2 * staleUpdateAge)
++	sweepUpdateLeftovers(exe, now)
++	for _, p := range []string{stage, exe + ".old", exe + ".new"} {
++		if exists(p) {
++			t.Errorf("%s остался", p)
++		}
++	}
++	for _, p := range []string{exe, filepath.Join(filepath.Dir(exe), "notes.txt")} {
++		if !exists(p) {
++			t.Errorf("%s удалён", p)
++		}
++	}
++
++	exe, stage = setup(time.Minute)
++	sweepUpdateLeftovers(exe, now)
++	for _, p := range []string{stage, exe + ".old", exe} {
++		if !exists(p) {
++			t.Errorf("идущее обновление: %s удалён", p)
++		}
++	}
++}
+diff --git a/ui/payload.go b/ui/payload.go
+index d3c2ce9..10c4db3 100644
+--- a/ui/payload.go
++++ b/ui/payload.go
+@@ -2,13 +2,17 @@ package main
+ 
+ import (
+ 	"bytes"
++	"crypto/sha256"
+ 	"embed"
++	"encoding/hex"
+ 	"errors"
+ 	"fmt"
+ 	"io/fs"
+ 	"os"
+ 	"path/filepath"
+ 	"runtime"
++	"sync"
++	"time"
+ )
+ 
+ // payloadFS — файлы, которые оболочка несёт внутри себя: собранный движок,
+@@ -106,11 +110,12 @@ var errNoEngine = errors.New("движок не встроен в эту сбо
+ // extractPayload раскладывает встроенный пакет в runtime\.
+ //
+ // Политика по файлам:
+-//   - evasion.exe и config.json перезаписываются, если отличаются: после
+-//     обновления Evasion.exe движок и эталонный конфиг должны быть его версии;
+-//   - WinDivert.dll/.sys пишутся только если их нет. Так файлы можно заменить
+-//     своей сборкой (LGPLv3 требует заменяемости), а занятый загруженным
+-//     драйвером .sys не мешает запуску.
++//   - если папку распаковала другая сборка Evasion (другой отпечаток пакета),
++//     она очищается целиком и распаковывается заново: после обновления в ней
++//     не остаётся ни одного файла прошлой версии;
++//   - evasion.exe и config.json перезаписываются, если отличаются;
++//   - WinDivert.dll/.sys пишутся только если их нет. Так между обновлениями
++//     файлы можно заменить своей сборкой (LGPLv3 требует заменяемости).
+ func extractPayload(l layout) error {
+ 	engine, ok := payloadFile(payloadEngine)
+ 	if !ok {
+@@ -119,6 +124,7 @@ func extractPayload(l layout) error {
+ 	if err := os.MkdirAll(l.Runtime, 0o755); err != nil {
+ 		return fmt.Errorf("не удалось создать %s: %w", l.Runtime, err)
+ 	}
++	fresh := beginRuntime(l.Runtime, payloadStamp())
+ 	if err := writeIfChanged(l.Engine, engine); err != nil {
+ 		return fmt.Errorf("не удалось обновить %s (не запущен ли движок отдельно?): %w", l.Engine, err)
+ 	}
+@@ -136,6 +142,10 @@ func extractPayload(l layout) error {
+ 			return err
+ 		}
+ 	}
++	if fresh {
++		// Не записался — очистка повторится при следующем запуске.
++		_ = writeAtomic(filepath.Join(l.Runtime, payloadStampFile), []byte(payloadStamp()))
++	}
+ 	if runtime.GOOS != "windows" {
+ 		return nil
+ 	}
+@@ -147,6 +157,74 @@ func extractPayload(l layout) error {
+ 	return nil
+ }
+ 
++// payloadStampFile хранит отпечаток пакета, который распакован в папке.
++const payloadStampFile = "payload-stamp"
++
++// runtimeKeep — что в папке движка не относится к пакету и переживает очистку:
++// игровой движок держит своё состояние рядом с собой.
++var runtimeKeep = map[string]bool{"state": true}
++
++var payloadStamp = sync.OnceValue(func() string {
++	h := sha256.New()
++	_ = fs.WalkDir(payloadFS, "payload", func(path string, d fs.DirEntry, err error) error {
++		if err != nil || d.IsDir() {
++			return nil
++		}
++		b, _ := fs.ReadFile(payloadFS, path)
++		fmt.Fprintf(h, "%s\x00%d\x00", path, len(b))
++		h.Write(b)
++		return nil
++	})
++	return hex.EncodeToString(h.Sum(nil))
++})
++
++// removeAll подменяется в тестах: занятый файл Windows на других ОС не воспроизвести.
++var removeAll = os.RemoveAll
++
++// beginRuntime готовит папку движка к распаковке сборки с отпечатком stamp.
++// true — папку распаковала другая сборка, она очищена, и после распаковки в
++// неё нужно записать новый отпечаток.
++func beginRuntime(rt, stamp string) bool {
++	emptyTrash(rt)
++	if prev, err := os.ReadFile(filepath.Join(rt, payloadStampFile)); err == nil && string(prev) == stamp {
++		return false
++	}
++	return purgeRuntime(rt)
++}
++
++func trashDir(rt string) string { return filepath.Clean(rt) + ".old" }
++
++// emptyTrash удаляет файлы прошлых версий, которые в прошлый раз были заняты.
++func emptyTrash(rt string) { _ = removeAll(trashDir(rt)) }
++
++// purgeRuntime очищает папку движка перед распаковкой другой сборки. Файл,
++// который Windows не даёт удалить (загруженный драйвер, ещё не завершившийся
++// процесс), переносится в соседнюю папку .old: занятый файл можно переименовать,
++// и его место освобождается. false — что-то осталось на месте.
++func purgeRuntime(rt string) bool {
++	entries, err := os.ReadDir(rt)
++	if err != nil {
++		return false
++	}
++	clean := true
++	trash := trashDir(rt)
++	for _, e := range entries {
++		if runtimeKeep[e.Name()] {
++			continue
++		}
++		path := filepath.Join(rt, e.Name())
++		if removeAll(path) == nil {
++			continue
++		}
++		if os.MkdirAll(trash, 0o755) != nil ||
++			os.Rename(path, filepath.Join(trash, fmt.Sprintf("%d-%s", time.Now().UnixNano(), e.Name()))) != nil {
++			clean = false
++		}
++	}
++	emptyTrash(rt)
++	return clean
++}
++
+ func writeIfChanged(path string, data []byte) error {
+ 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+ 		return nil
+diff --git a/ui/payload_refresh_test.go b/ui/payload_refresh_test.go
+new file mode 100644
+index 0000000..32b7453
+--- /dev/null
++++ b/ui/payload_refresh_test.go
+@@ -0,0 +1,112 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++func TestBeginRuntimePurgesRuntimeOfAnotherBuild(t *testing.T) {
++	rt := filepath.Join(t.TempDir(), "game-runtime")
++	for name, body := range map[string]string{
++		"evasion.exe":         "old engine",
++		payloadDivertDLL:      "old dll",
++		payloadDivertSys:      "old sys",
++		"config-youtube.json": "old profile",
++		"evasion.exe.tmp":     "leftover",
++		payloadStampFile:      "another build",
++	} {
++		write(t, filepath.Join(rt, name), body)
++	}
++	write(t, filepath.Join(rt, "state", "gamefilter.json"), "kept")
++	if !beginRuntime(rt, "this build") {
++		t.Fatal("папка другой сборки не очищена")
++	}
++	entries, err := os.ReadDir(rt)
++	if err != nil || len(entries) != 1 || entries[0].Name() != "state" {
++		t.Fatalf("после очистки осталось %v (%v)", entries, err)
++	}
++	if got, _ := os.ReadFile(filepath.Join(rt, "state", "gamefilter.json")); string(got) != "kept" {
++		t.Fatalf("состояние игрового движка = %q", got)
++	}
++}
++
++func TestBeginRuntimeWithoutStampPurges(t *testing.T) {
++	rt := filepath.Join(t.TempDir(), "runtime")
++	write(t, filepath.Join(rt, payloadDivertSys), "from a version without stamps")
++	if !beginRuntime(rt, "this build") {
++		t.Fatal("папка без отпечатка не очищена")
++	}
++	if _, err := os.Stat(filepath.Join(rt, payloadDivertSys)); !os.IsNotExist(err) {
++		t.Fatalf("старый драйвер остался: %v", err)
++	}
++}
++
++func TestBeginRuntimeKeepsRuntimeOfSameBuild(t *testing.T) {
++	rt := filepath.Join(t.TempDir(), "runtime")
++	write(t, filepath.Join(rt, payloadStampFile), "this build")
++	// Между обновлениями WinDivert можно заменить своей сборкой.
++	write(t, filepath.Join(rt, payloadDivertDLL), "user build")
++	if beginRuntime(rt, "this build") {
++		t.Fatal("папка той же сборки очищена")
++	}
++	if got, _ := os.ReadFile(filepath.Join(rt, payloadDivertDLL)); string(got) != "user build" {
++		t.Fatalf("WinDivert.dll = %q", got)
++	}
++}
++
++// lockFile изображает занятый файл Windows: удалить нельзя, переименовать можно.
++func lockFile(t *testing.T, name string) {
++	t.Helper()
++	t.Cleanup(func() { removeAll = os.RemoveAll })
++	locked := func(base string) bool { return base == name || strings.HasSuffix(base, "-"+name) }
++	removeAll = func(path string) error {
++		if locked(filepath.Base(path)) {
++			return os.ErrPermission
++		}
++		entries, _ := os.ReadDir(path)
++		for _, e := range entries {
++			if locked(e.Name()) {
++				return os.ErrPermission
++			}
++		}
++		return os.RemoveAll(path)
++	}
++}
++
++func TestPurgeRuntimeMovesLockedFileAside(t *testing.T) {
++	rt := filepath.Join(t.TempDir(), "runtime")
++	write(t, filepath.Join(rt, payloadDivertSys), "busy")
++	write(t, filepath.Join(rt, "evasion.exe"), "old")
++	lockFile(t, payloadDivertSys)
++	if !beginRuntime(rt, "this build") {
++		t.Fatal("занятый файл не убран с места")
++	}
++	if entries, err := os.ReadDir(rt); err != nil || len(entries) != 0 {
++		t.Fatalf("runtime не пуст: %v %v", entries, err)
++	}
++	moved, _ := filepath.Glob(filepath.Join(trashDir(rt), "*-"+payloadDivertSys))
++	if len(moved) != 1 {
++		t.Fatalf("в .old ожидался перенесённый файл, есть %v", moved)
++	}
++	// Блокировка снята — следующий запуск убирает остаток.
++	removeAll = os.RemoveAll
++	write(t, filepath.Join(rt, payloadStampFile), "this build")
++	if beginRuntime(rt, "this build") {
++		t.Fatal("повторная очистка той же сборки")
++	}
++	if _, err := os.Stat(trashDir(rt)); !os.IsNotExist(err) {
++		t.Fatalf("папка .old осталась: %v", err)
++	}
++}
++
++func write(t *testing.T, path, body string) {
++	t.Helper()
++	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
++		t.Fatal(err)
++	}
++}
+diff --git a/ui/payload_refresh_windows_test.go b/ui/payload_refresh_windows_test.go
+new file mode 100644
+index 0000000..5b8f065
+--- /dev/null
++++ b/ui/payload_refresh_windows_test.go
+@@ -0,0 +1,79 @@
++//go:build windows
++
++package main
++
++import (
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func TestHelperStayAlive(t *testing.T) {
++	if os.Getenv("EVASION_TEST_STAY_ALIVE") == "" {
++		t.Skip("вспомогательный процесс")
++	}
++	_, _ = io.Copy(io.Discard, os.Stdin)
++}
++
++// Работающий из папки движка процесс держит свой файл: Windows не даёт его
++// удалить. Очистка всё равно должна освободить папку для новой сборки.
++func TestBeginRuntimeFreesFolderWithRunningEngine(t *testing.T) {
++	self, err := os.Executable()
++	if err != nil {
++		t.Fatal(err)
++	}
++	body, err := os.ReadFile(self)
++	if err != nil {
++		t.Fatal(err)
++	}
++	rt := filepath.Join(t.TempDir(), "runtime")
++	engine := filepath.Join(rt, "evasion.exe")
++	if err := os.MkdirAll(rt, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(engine, body, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	write(t, filepath.Join(rt, payloadDivertDLL), "old dll")
++	cmd := exec.Command(engine, "-test.run=^TestHelperStayAlive$")
++	cmd.Env = append(os.Environ(), "EVASION_TEST_STAY_ALIVE=1")
++	stdin, err := cmd.StdinPipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := cmd.Start(); err != nil {
++		t.Fatal(err)
++	}
++	stopped := false
++	stop := func() {
++		if !stopped {
++			stopped = true
++			_ = stdin.Close()
++			_ = cmd.Wait()
++		}
++	}
++	defer stop()
++	time.Sleep(300 * time.Millisecond)
++	if os.Remove(engine) == nil {
++		t.Skip("система позволила удалить файл работающего процесса")
++	}
++	if !beginRuntime(rt, "this build") {
++		t.Fatal("папка с работающим старым движком не освобождена")
++	}
++	if entries, err := os.ReadDir(rt); err != nil || len(entries) != 0 {
++		t.Fatalf("в папке осталось %v (%v)", entries, err)
++	}
++	if err := writeAtomic(engine, []byte("new engine")); err != nil {
++		t.Fatalf("новый движок не записался: %v", err)
++	}
++	stop()
++	if beginRuntime(rt, "next build") != true {
++		t.Fatal("следующая сборка не очистила папку")
++	}
++	if _, err := os.Stat(trashDir(rt)); !os.IsNotExist(err) {
++		t.Fatalf("папка .old осталась после завершения старого движка: %v", err)
++	}
++}
