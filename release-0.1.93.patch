@@ -1,0 +1,554 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 01575b0..5cc325c 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,25 @@
+ Верхняя запись становится описанием релиза, если её обновили вместе с кодом
+ (см. `.github/workflows/release.yml`).
+ 
++## Discord запускается без долгого «Checking for updates»
++
++- **Запомненный адрес Discord перепроверяется до запуска клиента.** Адрес, работавший в
++  прошлый раз, провайдер мог заморозить. В 0.1.92 клиент сразу уходил на него и висел на
++  «Checking for updates» до конца полной проверки адресов (до полутора минут). Теперь
++  запомненный адрес проверяется первым, а Discord запускается, когда рабочий адрес
++  подтверждён или найден новый (обычно 2–4 секунды).
++- **Запасные адреса проверяются одновременно с основными.** Раньше до них доходило только
++  после таймаута всех основных адресов.
++- **Запасной адрес, отвечающий отказом, больше не считается рабочим.** Адреса `1.1.1.1` и
++  `1.0.0.1` принимают соединение Discord, но отвечают «HTTP 403»; проверка засчитывала это
++  как успех, и Discord мог зависнуть на «Starting». Теперь рабочим считается только адрес,
++  с которого страница Discord действительно загрузилась.
++- **Выученные способы обхода переживают обновление.** Раньше при обновлении стиралось,
++  какой способ проходит в вашей сети для Discord, YouTube, Telegram и Instagram, и первые
++  минуты после обновления программа подбирала их заново со срывами. Теперь это сохраняется;
++  файлы движка, журналы и кэши по-прежнему удаляются и ставятся заново.
++- **Соединения Discord не обрываются лишний раз**, когда к рабочему адресу добавляются другие.
++
+ ## Большое обновление: только выбранные сервисы, локальный обход, WARP по списку
+ 
+ Evasion теперь работает только с сервисами, которые названы в программе: Discord, YouTube,
+diff --git a/cmd/evasion/discord_addr.go b/cmd/evasion/discord_addr.go
+index c73d515..777591e 100644
+--- a/cmd/evasion/discord_addr.go
++++ b/cmd/evasion/discord_addr.go
+@@ -8,6 +8,7 @@ import (
+ 	"net"
+ 	"os"
+ 	"path/filepath"
++	"slices"
+ 	"sort"
+ 	"strings"
+ 	"sync"
+@@ -34,6 +35,11 @@ const (
+ 	discordAddrParallel   = 12
+ 	discordAddrVerify     = 4 * time.Second
+ 	discordAddrRefusal    = 20 * time.Second
++	// discordAddrPoolGrace — фора собственным адресам Discord перед тем, как
++	// первым рабочим будет взят посторонний адрес той же сети.
++	discordAddrPoolGrace = 2 * time.Second
++	// discordAddrPriorGrace — фора адресу прошлого итога перед остальными.
++	discordAddrPriorGrace = time.Second
+ 	discordAddrBlockID    = "discord-addr"
+ 	// discordAddrKeep — сколько запомненный адрес годится для следующего запуска.
+ 	discordAddrKeep = 7 * 24 * time.Hour
+@@ -94,7 +100,8 @@ type discordAddrPicker struct {
+ 	mu    sync.Mutex
+ 	good  []string
+ 	known []string
+-	// restored — good взят из файла и ещё не закреплён в hosts.
++	// restored — good взят из файла и ещё не подтверждён проверкой: адрес,
++	// работавший в прошлый раз, сегодня может быть заморожен.
+ 	restored bool
+ 	served   map[string]bool
+ 	// refused — когда адрес последний раз не отдал сертификат узла. Отказ
+@@ -102,7 +109,7 @@ type discordAddrPicker struct {
+ 	refused map[string]time.Time
+ 	warned  map[string]bool
+ 	wake    chan struct{}
+-	// settled закрывается, когда известен первый итог: адрес взят из файла,
++	// settled закрывается, когда известен первый итог: адрес подтверждён или
+ 	// найден проверкой либо первая проверка закончилась без него.
+ 	settled    chan struct{}
+ 	settleOnce sync.Once
+@@ -239,8 +246,11 @@ func (p *discordAddrPicker) test(ctx context.Context, ips []string, first func(i
+ // узлы закрепляются в hosts, зависшие соединения обрываются.
+ func (p *discordAddrPicker) adopt(ctx context.Context, good []string, save bool) bool {
+ 	p.mu.Lock()
+-	changed := strings.Join(p.good, ",") != strings.Join(good, ",")
++	prev := p.good
++	changed := strings.Join(prev, ",") != strings.Join(good, ",")
+ 	repin := p.restored
++	// Соединения на адресах, оставшихся рабочими, обрывать незачем.
++	drop := changed && (len(prev) == 0 || repin || !discordAddrSubset(prev, good))
+ 	p.good, p.restored = good, false
+ 	if changed {
+ 		p.served = make(map[string]bool)
+@@ -280,12 +290,33 @@ func (p *discordAddrPicker) adopt(ctx context.Context, good []string, save bool)
+ 			_ = os.WriteFile(p.path, data, 0o644)
+ 		}
+ 	}
+-	if changed && p.onPick != nil {
++	if drop && p.onPick != nil {
+ 		p.onPick()
+ 	}
+ 	return changed
+ }
+ 
++func discordAddrSubset(part, whole []string) bool {
++	for _, ip := range part {
++		if !slices.Contains(whole, ip) {
++			return false
++		}
++	}
++	return true
++}
++
++// discordAddrWithout убирает из списка адреса прошлого итога: они
++// проверяются отдельно и первыми.
++func discordAddrWithout(list, prior []string) []string {
++	var out []string
++	for _, ip := range list {
++		if !slices.Contains(prior, ip) {
++			out = append(out, ip)
++		}
++	}
++	return out
++}
++
+ func (p *discordAddrPicker) servesCached(ctx context.Context, ip, host string) bool {
+ 	key := ip + "|" + strings.ToLower(host)
+ 	p.mu.Lock()
+@@ -319,9 +350,9 @@ func (p *discordAddrPicker) servesCached(ctx context.Context, ip, host string) b
+ 	return ok
+ }
+ 
+-// restore берёт адреса прошлого запуска. Вызывается до приёма соединений:
+-// первое же соединение клиента обязано уйти на рабочий адрес, потому что
+-// застрявшее на замороженном клиент повторяет нескоро.
++// restore берёт адреса прошлого запуска. Они проверяются первыми; до итога
++// проверки соединения клиента ждут (awaitFirst): адрес прошлого запуска
++// сегодня может быть заморожен, а застрявшее соединение клиент повторяет нескоро.
+ func (p *discordAddrPicker) restore() {
+ 	if p.path == "" {
+ 		return
+@@ -342,7 +373,6 @@ func (p *discordAddrPicker) restore() {
+ 	p.mu.Lock()
+ 	p.good, p.known, p.restored = saved.Addrs, saved.Known, true
+ 	p.mu.Unlock()
+-	p.settle()
+ 	// Закрепление в hosts возвращается сразу: обновлятор Discord идёт мимо
+ 	// локального прокси и берёт адрес оттуда.
+ 	if p.pin != nil {
+@@ -372,25 +402,65 @@ func discordAddrPublic(ip string) bool {
+ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 	own, pool := p.candidates(ctx)
+ 	p.mu.Lock()
+-	had := len(p.good) > 0
++	prior := append([]string(nil), p.good...)
++	had := len(prior) > 0 && !p.restored
+ 	p.mu.Unlock()
++	own, pool = discordAddrWithout(own, prior), discordAddrWithout(pool, prior)
+ 	// Первый же прошедший адрес идёт в дело сразу: замороженные соседи
+ 	// отвечают только по таймауту, ждать их клиенту незачем.
++	var pickMu sync.Mutex
++	picked := had
+ 	early := func(ip string) {
+-		if !had {
+-			p.adopt(ctx, []string{ip}, true)
+-			if p.log != nil {
+-				p.log.Info("подбор адреса Discord: найден рабочий адрес, клиент переведён на него", "адрес", ip)
++		pickMu.Lock()
++		defer pickMu.Unlock()
++		if picked || ctx.Err() != nil {
++			return
++		}
++		picked = true
++		p.adopt(ctx, []string{ip}, true)
++		if p.log != nil {
++			p.log.Info("подбор адреса Discord: найден рабочий адрес, клиент переведён на него", "адрес", ip)
++		}
++	}
++	// after откладывает выбор адреса до итога более желанной группы, но не
++	// дольше форы: замороженные адреса отвечают только по таймауту.
++	after := func(done <-chan struct{}, grace time.Duration) func(string) {
++		return func(ip string) {
++			timer := time.NewTimer(grace)
++			defer timer.Stop()
++			select {
++			case <-done:
++			case <-timer.C:
++			case <-ctx.Done():
++				return
+ 			}
++			early(ip)
+ 		}
+ 	}
+-	good, report := p.test(ctx, own, early)
++	// Группы проверяются одновременно. Адрес прошлого итога берётся первым,
++	// за ним собственные адреса Discord, последними посторонние той же сети.
++	priorDone, ownDone, poolDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
++	var ownGood, ownReport, poolGood, poolReport []string
++	go func() {
++		defer close(ownDone)
++		ownGood, ownReport = p.test(ctx, own, after(priorDone, discordAddrPriorGrace))
++	}()
++	go func() {
++		defer close(poolDone)
++		poolGood, poolReport = p.test(ctx, pool, after(ownDone, discordAddrPoolGrace))
++	}()
++	good, report := p.test(ctx, prior, early)
++	close(priorDone)
++	<-ownDone
++	<-poolDone
++	// Порядок прежний: адреса прошлого итога остаются первыми, клиент с них
++	// не уходит.
++	good = append(good, ownGood...)
++	report = append(report, ownReport...)
+ 	source := "собственные адреса Discord"
+-	if len(good) == 0 && ctx.Err() == nil {
+-		var poolReport []string
+-		good, poolReport = p.test(ctx, pool, early)
+-		report = append(report, poolReport...)
+-		source = "другие адреса той же сети"
++	report = append(report, poolReport...)
++	if len(good) == 0 {
++		good, source = poolGood, "другие адреса той же сети"
+ 	}
+ 	if ctx.Err() != nil {
+ 		return false
+@@ -406,7 +476,7 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 	switch {
+ 	case len(good) == 0:
+ 		p.log.Warn("подбор адреса Discord: загрузка не дошла ни с одного адреса", "адреса", strings.Join(report, ", "))
+-	case len(good) == len(own) && source == "собственные адреса Discord":
++	case len(good) == len(prior)+len(own) && source == "собственные адреса Discord":
+ 		p.log.Info("подбор адреса Discord: все адреса отдают загрузку", "адреса", strings.Join(report, ", "))
+ 	default:
+ 		p.log.Info("подбор адреса Discord: клиент переведён на адреса, с которых загрузка доходит",
+@@ -420,12 +490,6 @@ func (p *discordAddrPicker) run(ctx context.Context) {
+ 	if p.unpin != nil {
+ 		defer p.unpin()
+ 	}
+-	p.mu.Lock()
+-	restored := append([]string(nil), p.good...)
+-	p.mu.Unlock()
+-	if len(restored) > 0 {
+-		p.adopt(ctx, restored, false)
+-	}
+ 	if !sleepContext(ctx, discordAddrStartDelay) {
+ 		return
+ 	}
+diff --git a/cmd/evasion/discord_addr_test.go b/cmd/evasion/discord_addr_test.go
+index ec4c794..0798411 100644
+--- a/cmd/evasion/discord_addr_test.go
++++ b/cmd/evasion/discord_addr_test.go
+@@ -2,8 +2,10 @@ package main
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"net"
++	"os"
+ 	"strings"
+ 	"sync"
+ 	"testing"
+@@ -119,7 +121,10 @@ func TestDiscordAddrAdoptsFirstWorkingAddressPinsHostsAndRemembers(t *testing.T)
+ 		t.Fatalf("stuck connections dropped %d times, want 1", picks)
+ 	}
+ 
+-	// Следующий запуск берёт запомненный адрес до всякой проверки.
++	// Следующий запуск берёт запомненный адрес, если проверка затянулась.
++	old := discordAddrFirstWait
++	discordAddrFirstWait = 20 * time.Millisecond
++	t.Cleanup(func() { discordAddrFirstWait = old })
+ 	next := newAddrFixture(nil, nil, map[string]bool{"162.159.136.232|discord.com": true})
+ 	next.p.path = f.p.path
+ 	next.p.restore()
+@@ -189,3 +194,107 @@ func TestDiscordAddrClientDoesNotWaitWithoutAnyWorkingAddress(t *testing.T) {
+ 		t.Fatal("соединение ждало после завершённой проверки")
+ 	}
+ }
++
++// Адрес прошлого запуска сегодня заморожен: клиент ждёт проверку и уходит на
++// первый рабочий адрес, не дожидаясь таймаута замороженных.
++func TestDiscordAddrStaleRestoredAddressIsReplacedBeforeClientConnects(t *testing.T) {
++	old := discordAddrFirstWait
++	discordAddrFirstWait = 5 * time.Second
++	t.Cleanup(func() { discordAddrFirstWait = old })
++	path := t.TempDir() + "/addr.json"
++	stale := `{"addrs":["162.159.136.232"],"pinned":{"discord.com":"162.159.136.232"},"at":"` + time.Now().UTC().Format(time.RFC3339) + `"}`
++	if err := os.WriteFile(path, []byte(stale), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	f := newAddrFixture(
++		map[string][]string{"discord.com": {"162.159.136.232", "162.159.138.232"}, "www.cloudflare.com": {"8.6.112.0"}},
++		map[string]bool{"8.6.112.0": true},
++		map[string]bool{"8.6.112.0|discord.com": true, "162.159.136.232|discord.com": true},
++	)
++	release := make(chan struct{})
++	f.p.probe = func(_ context.Context, ip string) (string, bool) {
++		if ip == "8.6.112.0" {
++			return "", true
++		}
++		<-release // замороженный адрес отвечает только по таймауту
++		return "", false
++	}
++	var mu sync.Mutex
++	var pinned string
++	f.p.path = path
++	f.p.pin = func(entries []hosts.Entry) error {
++		mu.Lock()
++		defer mu.Unlock()
++		pinned = ""
++		for _, e := range entries {
++			pinned += e.Host + "=" + e.IP + " "
++		}
++		return nil
++	}
++	f.p.unpin = func() {}
++	f.p.restore()
++	done := make(chan string, 1)
++	go func() { done <- f.dial("discord.com:443") }()
++	select {
++	case got := <-done:
++		t.Fatalf("соединение ушло на непроверенный адрес %s", got)
++	case <-time.After(100 * time.Millisecond):
++	}
++	scanned := make(chan bool, 1)
++	go func() { scanned <- f.p.scan(context.Background()) }()
++	select {
++	case got := <-done:
++		if got != "8.6.112.0:443" {
++			t.Fatalf("соединение ушло на %s", got)
++		}
++	case <-time.After(discordAddrPoolGrace + 3*time.Second):
++		t.Fatal("клиент ждал таймаута замороженных адресов")
++	}
++	mu.Lock()
++	if pinned != "discord.com=8.6.112.0 " {
++		t.Fatalf("в hosts закреплено %q", pinned)
++	}
++	mu.Unlock()
++	close(release)
++	if !<-scanned {
++		t.Fatal("подбор не нашёл рабочий адрес")
++	}
++	var saved discordAddrSaved
++	data, _ := os.ReadFile(path)
++	if json.Unmarshal(data, &saved) != nil || strings.Join(saved.Addrs, ",") != "8.6.112.0" {
++		t.Fatalf("запомнено %s", data)
++	}
++}
++
++// Адрес прошлого запуска работает: он подтверждается первым, клиент не
++// переводится на другой и соединения не обрываются.
++func TestDiscordAddrRestoredAddressIsConfirmedFirst(t *testing.T) {
++	path := t.TempDir() + "/addr.json"
++	saved := `{"addrs":["162.159.138.232"],"at":"` + time.Now().Add(-time.Hour).UTC().Format(time.RFC3339) + `"}`
++	if err := os.WriteFile(path, []byte(saved), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	f := newAddrFixture(
++		map[string][]string{"discord.com": {"162.159.136.232", "162.159.138.232"}},
++		map[string]bool{"162.159.136.232": true, "162.159.138.232": true},
++		map[string]bool{"162.159.136.232|discord.com": true, "162.159.138.232|discord.com": true},
++	)
++	drops := 0
++	f.p.path = path
++	f.p.onPick = func() { drops++ }
++	f.p.restore()
++	if !f.p.scan(context.Background()) {
++		t.Fatal("подбор не нашёл рабочий адрес")
++	}
++	if got := f.dial("discord.com:443"); got != "162.159.138.232:443" {
++		t.Fatalf("соединение ушло на %s", got)
++	}
++	var now discordAddrSaved
++	data, _ := os.ReadFile(path)
++	if json.Unmarshal(data, &now) != nil || time.Since(now.At) > time.Minute {
++		t.Fatalf("файл не переписан после подтверждения: %s", data)
++	}
++	if drops != 0 {
++		t.Fatalf("соединения оборваны %d раз при работающем адресе", drops)
++	}
++}
+diff --git a/cmd/evasion/discord_proxy.go b/cmd/evasion/discord_proxy.go
+index a3fdef4..46eb550 100644
+--- a/cmd/evasion/discord_proxy.go
++++ b/cmd/evasion/discord_proxy.go
+@@ -397,6 +397,11 @@ func discordDownloadCheck(ctx context.Context, dial netbind.DialContextFunc) (st
+ 		if err == nil {
+ 			err = restErr
+ 		}
++		// Чужой адрес той же сети может принять соединение и ответить отказом
++		// (HTTP 403): такой ответ — не загрузка.
++		if err == nil && resp.StatusCode != http.StatusOK {
++			err = fmt.Errorf("HTTP %d", resp.StatusCode)
++		}
+ 		return head, int64(len(head)) + rest, err
+ 	}
+ 	start := time.Now()
+diff --git a/ui/app.go b/ui/app.go
+index b80a07f..3fa6f70 100644
+--- a/ui/app.go
++++ b/ui/app.go
+@@ -298,7 +298,7 @@ func (a *App) startEngineLocked(opts StartOptions, suppressDiscordRestart bool)
+ 		at := time.Now()
+ 		proxyAddress, force := a.engine.discordProxyAddress()
+ 		if proxyAddress != "" && !force {
+-			awaitDiscordAddress(filepath.Join(l.Base, "state", discordAddrFile), time.Now(), discordAddrWait, 100*time.Millisecond)
++			awaitDiscordAddress(filepath.Join(l.Base, "state", discordAddrFile), launched, discordAddrWait, 100*time.Millisecond)
+ 		}
+ 		result := discordResult(restartDiscord(proxyAddress, force))
+ 		a.engine.setDiscord(result)
+@@ -336,17 +336,17 @@ const (
+ 	discordAddrFile = "discord-addr.json"
+ 	// discordAddrWait — сколько запуск Discord ждёт первый рабочий адрес.
+ 	discordAddrWait = 8 * time.Second
+-	// discordAddrFresh совпадает со сроком, который движок доверяет файлу.
+-	discordAddrFresh = 7 * 24 * time.Hour
+ )
+ 
+-// awaitDiscordAddress ждёт, пока движок запишет рабочий адрес Discord. Модуль
+-// обновления Discord берёт адрес из hosts, куда движок закрепляет его перед
+-// записью файла: клиент, запущенный раньше, уходит на замороженный адрес и
+-// виснет на «Checking for updates». Файл прошлого запуска годится сразу.
+-func awaitDiscordAddress(path string, now time.Time, limit, every time.Duration) bool {
+-	for deadline := now.Add(limit); ; {
+-		if discordAddressKnown(path, time.Now()) {
++// awaitDiscordAddress ждёт, пока движок, запущенный в since, запишет рабочий
++// адрес Discord. Модуль обновления Discord берёт адрес из hosts, куда движок
++// закрепляет его перед записью; клиент, запущенный раньше, уходит на
++// замороженный адрес и виснет на «Checking for updates». Файл прошлого запуска
++// не годится: вчерашний адрес сегодня может быть заморожен, движок
++// перепроверяет его первым и переписывает файл.
++func awaitDiscordAddress(path string, since time.Time, limit, every time.Duration) bool {
++	for deadline := time.Now().Add(limit); ; {
++		if discordAddressKnown(path, since) {
+ 			return true
+ 		}
+ 		if !time.Now().Before(deadline) {
+@@ -356,7 +356,7 @@ func awaitDiscordAddress(path string, now time.Time, limit, every time.Duration)
+ 	}
+ }
+ 
+-func discordAddressKnown(path string, now time.Time) bool {
++func discordAddressKnown(path string, since time.Time) bool {
+ 	data, err := os.ReadFile(path)
+ 	if err != nil {
+ 		return false
+@@ -365,7 +365,7 @@ func discordAddressKnown(path string, now time.Time) bool {
+ 		Addrs []string  `json:"addrs"`
+ 		At    time.Time `json:"at"`
+ 	}
+-	return json.Unmarshal(data, &saved) == nil && len(saved.Addrs) > 0 && now.Sub(saved.At) <= discordAddrFresh
++	return json.Unmarshal(data, &saved) == nil && len(saved.Addrs) > 0 && !saved.At.Before(since)
+ }
+ 
+ // RestartDiscord — ручной перезапуск клиента с выключенным DoH.
+diff --git a/ui/fresh_start.go b/ui/fresh_start.go
+index c5d0107..9a77b55 100644
+--- a/ui/fresh_start.go
++++ b/ui/fresh_start.go
+@@ -10,13 +10,13 @@ import (
+ )
+ 
+ // При обычном запуске другой версии Evasion начинает с чистого листа: папка данных
+-// (%LOCALAPPDATA%\Evasion) очищается от всего, что прошлая версия выучила и
+-// накопила — выбранные способы обхода, ротации, кэши маршрутов, журналы, старый
+-// config.json, игровая копия движка. Остаются только настройки пользователя и
+-// то, без чего что-то сломается: параметры запуска, прокси Telegram (его секрет
+-// уже вписан в Telegram), согласие на отчёты и их очередь, свои IP, регистрация
+-// WARP Albion и журнал системных изменений (по нему
+-// снимаются правки hosts). runtime\ распаковывается заново.
++// (%LOCALAPPDATA%\Evasion) очищается от файлов прошлой версии — журналы, кэши,
++// диагностика, старый config.json, игровая копия движка; runtime\
++// распаковывается заново. Остаются настройки пользователя и то, что программа
++// выучила про эту сеть: параметры запуска, прокси Telegram (его секрет уже
++// вписан в Telegram), согласие на отчёты и их очередь, свои IP, устройства
++// WARP, рабочие адреса и способы обхода, журнал системных изменений (по нему
++// снимаются правки hosts).
+ 
+ const installedVersionFile = "installed-version"
+ 
+@@ -41,6 +41,14 @@ var freshStateKeep = map[string]bool{
+ 	// превью пусты, пока адрес не подобран заново.
+ 	discordAddrFile:           true,
+ 	"youtube-image-addr.json": true,
++	// Выученные способы обхода: какая стратегия проходит в этой сети для
++	// Discord, Instagram, Telegram и YouTube. Записи привязаны к отпечатку
++	// сети, а стратегию, которой в новой версии нет, движок пропускает. Без
++	// них после обновления всё подбирается заново и первые минуты срывается.
++	"rotation.json":           true,
++	"evolved.json":            true,
++	"telegram_rotation.json":  true,
++	"youtube-known-good.json": true,
+ 	"system.json":             true,
+ 	"engine.lock":             true,
+ 	"engine.lock.guard":       true,
+diff --git a/ui/fresh_start_test.go b/ui/fresh_start_test.go
+index ac5bfb9..b49e713 100644
+--- a/ui/fresh_start_test.go
++++ b/ui/fresh_start_test.go
+@@ -20,8 +20,9 @@ func TestCleanDataAfterUpdateKeepsSettings(t *testing.T) {
+ 	}
+ 	keep := []string{"launch-settings.json", "game-filter.json", "telegram-proxy.json", customIPsFile, "reports/settings.json", "reports/outbox/1.json",
+ 		"Evasion.exe", "Evasion.exe.old", ".evasion-update-1234/ready",
+-		"runtime/WinDivert.dll", "state/warp-albion.json", "state/discord-addr.json", "state/warp-meta.json", "state/warp-meta-profile", "state/warp-meta-hosts.json", "state/warp-discord-voice.json", "state/warp-telegram.json", "state/warp-proven.json", "state/youtube-image-addr.json", "state/system.json", "state/engine.lock.guard"}
+-	gone := []string{"state/rotation.json", "state/events.jsonl", "state/youtube-known-good.json", "state/warp-hosts.json", "state/warp.json", "game-route.dat", "runtime/xray.exe",
++		"runtime/WinDivert.dll", "state/warp-albion.json", "state/discord-addr.json", "state/warp-meta.json", "state/warp-meta-profile", "state/warp-meta-hosts.json", "state/warp-discord-voice.json", "state/warp-telegram.json", "state/warp-proven.json", "state/youtube-image-addr.json", "state/system.json", "state/engine.lock.guard",
++		"state/rotation.json", "state/evolved.json", "state/telegram_rotation.json", "state/youtube-known-good.json"}
++	gone := []string{"state/events.jsonl", "state/transport-direct.json", "state/conndiag.json", "state/discord-proxy.json", "state/warp-hosts.json", "state/warp.json", "game-route.dat", "runtime/xray.exe",
+ 		"telegram-routes-abc.json", "youtube-profile-abc.json", "crash.log", "session.json", "game-runtime/state/gamefilter.json", "config.json", "icon.png", "telegram-disconnects.jsonl", "runtime/evasion.exe", "runtime/old-tool/bin/tool.exe"}
+ 	for _, f := range append(append([]string{}, keep...), gone...) {
+ 		write(f)
+@@ -40,11 +41,11 @@ func TestCleanDataAfterUpdateKeepsSettings(t *testing.T) {
+ 			t.Errorf("%s kept", f)
+ 		}
+ 	}
+-	write("state/rotation.json")
++	write("state/events.jsonl")
+ 	if cleanDataAfterUpdate(dir, "0.1.70", exe) {
+ 		t.Fatal("same version cleaned twice")
+ 	}
+-	if _, err := os.Stat(filepath.Join(dir, "state/rotation.json")); err != nil {
++	if _, err := os.Stat(filepath.Join(dir, "state/events.jsonl")); err != nil {
+ 		t.Fatal("state of the current version removed")
+ 	}
+ 	if cleanDataAfterUpdate(dir, "dev", exe) {
+@@ -161,18 +162,19 @@ func TestAwaitDiscordAddress(t *testing.T) {
+ 	stamp := func(at time.Time) string {
+ 		return `{"addrs":["162.159.136.232"],"at":"` + at.UTC().Format(time.RFC3339) + `"}`
+ 	}
+-	write(t, path, stamp(time.Now().Add(-2*discordAddrFresh)))
++	// Файл прошлого запуска не годится: адрес ещё не перепроверен.
++	write(t, path, stamp(time.Now().Add(-time.Hour)))
+ 	if discordAddressKnown(path, time.Now()) {
+-		t.Fatal("устаревший адрес признан годным")
++		t.Fatal("адрес прошлого запуска признан годным")
+ 	}
+-	write(t, path, `{"addrs":[],"at":"`+time.Now().UTC().Format(time.RFC3339)+`"}`)
++	write(t, path, `{"addrs":[],"at":"`+time.Now().Add(time.Minute).UTC().Format(time.RFC3339)+`"}`)
+ 	if discordAddressKnown(path, time.Now()) {
+ 		t.Fatal("пустой список признан годным")
+ 	}
+ 
+-	// Адрес прошлого запуска: Discord стартует без задержки.
+-	write(t, path, stamp(time.Now().Add(-time.Hour)))
++	// Движок уже записал адрес после своего запуска: Discord стартует без задержки.
+ 	started = time.Now()
++	write(t, path, stamp(started.Add(time.Second)))
+ 	if !awaitDiscordAddress(path, started, 5*time.Second, 10*time.Millisecond) || time.Since(started) > time.Second {
+ 		t.Fatal("известный адрес заставил ждать")
+ 	}
+@@ -181,7 +183,7 @@ func TestAwaitDiscordAddress(t *testing.T) {
+ 	_ = os.Remove(path)
+ 	go func() {
+ 		time.Sleep(60 * time.Millisecond)
+-		_ = os.WriteFile(path, []byte(stamp(time.Now())), 0o644)
++		_ = os.WriteFile(path, []byte(stamp(time.Now().Add(time.Second))), 0o644)
+ 	}()
+ 	started = time.Now()
+ 	if !awaitDiscordAddress(path, started, 5*time.Second, 10*time.Millisecond) || time.Since(started) > 2*time.Second {
