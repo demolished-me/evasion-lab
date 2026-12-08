@@ -618,6 +618,21 @@ select.field option { background: var(--tile-2); color: var(--ink); }
 .svccard__head small, .svccard__name small { display: block; color: var(--ink-3); font-size: 12px; }
 .svccard__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .svccard__top .svc-dot { margin: 8px 4px 0 0; }
+.svclive { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 7px; padding: 8px 0; text-align: left; }
+.svclive__status { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.svclive__status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); opacity: .6; }
+.svclive__status--ok i { background: #3ddc84; opacity: 1; animation: svc-pulse 2.4s ease-out infinite; }
+.svclive__status--busy i { background: var(--accent); opacity: 1; animation: svc-blink 1s ease-in-out infinite; }
+.svclive__status--fail i { background: #ffb020; opacity: 1; }
+.svclive__rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.svclive__rows li { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; color: var(--ink-3); animation: svc-row .45s var(--spring, ease-out) both; }
+.svclive__rows b { min-width: 0; font-weight: 500; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.svclive__rows .svclive__v--ok { color: #3ddc84; }
+.svclive__rows .svclive__v--fail { color: #ffb020; }
+.svclive__rows .svclive__v--idle { color: var(--ink-3); }
+@keyframes svc-pulse { 0% { box-shadow: 0 0 0 0 rgba(61, 220, 132, .45); } 70%, 100% { box-shadow: 0 0 0 7px rgba(61, 220, 132, 0); } }
+@keyframes svc-blink { 50% { opacity: .35; } }
+@keyframes svc-row { from { opacity: 0; transform: translateY(4px); } }
 .svccard__title { font-size: 16px; font-weight: 500; letter-spacing: -.015em; white-space: nowrap; }
 .svccard__foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .svccard__foot small { flex: 1; min-width: 0; }

@@ -121,6 +121,19 @@ const groupTip = (g: TargetGroup, on: boolean) => `${!on ? "Обход выкл�
 // Записи списка IP для плитки: без комментариев, в том виде, как их ввели.
 const ipEntries = (text: string) => text.split("\n").map((l) => l.replace(/#.*/, "")).flatMap((l) => l.split(/[,;\s]+/)).filter(Boolean);
 
+// Живые строки карточки сервиса: что Evasion сейчас знает о нём.
+type LiveRow = { label: string; value: string; tone?: "ok" | "fail" | "idle" };
+function ServiceLive({ status, tone, rows }: { status: string; tone: "ok" | "fail" | "idle" | "busy"; rows: LiveRow[] }) {
+  return (
+    <div className="svclive">
+      <div className={`svclive__status svclive__status--${tone}`} role="status"><i />{status}</div>
+      {rows.length > 0 && <ul className="svclive__rows">{rows.map((r, i) => (
+        <li key={r.label} style={{ animationDelay: `${i * 60}ms` }}><span>{r.label}</span><b className={r.tone ? `svclive__v--${r.tone}` : undefined}>{r.value}</b></li>
+      ))}</ul>}
+    </div>
+  );
+}
+
 export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOpen?: (page: Page) => void }) {
   const targets = usePoll<TargetGroup[]>(() => api.getTargets(), 4000);
   const [ips, setIPs] = useState<CustomIPs | null>(null);
@@ -143,6 +156,38 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
   const running = state?.engine?.phase === "running" || state?.engine?.phase === "starting";
   const live = state?.engine?.phase === "running";
   const telegram = state?.telegram;
+  const tuning = usePoll<NetworkTuningView>(() => api.getNetworkTuning(loadOptions()), 2500);
+  const liveOf = (x: Service) => {
+    if (!isOn(x.kind)) return <ServiceLive status="Выключен: Evasion не трогает" tone="idle" rows={[]} />;
+    if (!live) return <ServiceLive status="Обход выключен" tone="idle" rows={[]} />;
+    const strategy = x.groups.find((g) => g.active)?.active;
+    const domains = x.groups.reduce((n, g) => n + g.domains.length, 0);
+    if (x.kind === "youtube") {
+      const h = tuning.value?.health;
+      const phase = h?.phase ?? "waiting";
+      const tone = phase === "healthy" || phase === "recovered" ? "ok" : phase === "checking" || phase === "recovering" ? "busy" : phase === "unavailable" || phase === "network_down" || phase === "dns_error" || phase === "degraded" ? "fail" : "idle";
+      const rows: LiveRow[] = h?.fresh ? h.checks.filter((c) => ytTargets[c.target]).map((c) => {
+        const waitingMedia = c.target === "media_transport" && !h.mediaObserved;
+        return { label: ytTargets[c.target], value: waitingMedia ? "ждём видео" : c.ok ? `${c.ms} мс` : ytDNS[c.dns ?? ""] ?? ytStages[c.stage] ?? "сбой", tone: waitingMedia ? "idle" : c.ok ? "ok" : "fail" };
+      }) : [];
+      if (h?.fresh && h.profile) rows.push({ label: "Способ", value: ytProfiles[h.profile] ?? h.profile });
+      return <ServiceLive status={ytPhases[phase] ?? "Проверка недоступна"} tone={tone} rows={rows} />;
+    }
+    const rows: LiveRow[] = [{ label: "Доменов", value: String(domains) }];
+    if (strategy) rows.unshift({ label: "Способ", value: strategy });
+    return <ServiceLive status="Обход включён" tone="ok" rows={rows} />;
+  };
+  const telegramLive = () => {
+    const phases: Record<string, string> = { stopped: "Прокси выключен", waiting: "Ждём Telegram", connecting: "Подключаемся", online: "Подключён", degraded: "Связь нестабильна" };
+    const phase = telegram?.phase ?? "stopped";
+    const tone = phase === "online" ? "ok" : phase === "connecting" ? "busy" : phase === "degraded" ? "fail" : "idle";
+    const rows: LiveRow[] = telegram?.running ? [
+      { label: "Соединений", value: String(telegram.active) },
+      { label: "Получено", value: traffic(telegram.bytesDown) },
+      ...(telegram.dialMs > 0 ? [{ label: "Отклик", value: `${telegram.dialMs} мс` }] : []),
+    ] : [];
+    return <ServiceLive status={phases[phase] ?? "Прокси выключен"} tone={tone} rows={rows} />;
+  };
   const hasTelegram = services.some((x) => x.kind === "telegram");
   const discord = services.find((x) => x.kind === "discord");
   const rest = services.filter((x) => x !== discord);
@@ -182,6 +227,7 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
             return (
               <article className="svccard" key={x.id} data-tip={!isOn(x.kind) ? "Сервис выключен: Evasion его не трогает" : !live ? "Обход выключен" : strategy ? `Обход включён · стратегия ${strategy}` : "Обход включён"}>
                 <div className="svccard__top"><ServiceMark kind={x.kind} />{canToggle(x.kind) ? <Toggle label={x.name} checked={isOn(x.kind)} onChange={(v) => canToggle(x.kind) && setService(x.kind, v)} /> : <i className={live ? "svc-dot svc-dot--on" : "svc-dot"} />}</div>
+                {liveOf(x)}
                 <div className="svccard__name"><strong>{x.name}</strong>{x.kind === "other" && <small>{x.note}</small>}</div>
               </article>
             );
@@ -189,6 +235,7 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
           {!hasTelegram && (
             <button type="button" className="svccard" onClick={() => onOpen?.("telegram")} data-tip={telegram?.running ? "Встроенный прокси включён" : "Встроенный прокси выключен"}>
               <div className="svccard__top"><ServiceMark kind="telegram" /><i className={telegram?.phase === "online" ? "svc-dot svc-dot--on" : "svc-dot"} /></div>
+              {telegramLive()}
               <div className="svccard__name"><strong>Telegram</strong></div>
             </button>
           )}
