@@ -178,6 +178,15 @@ func detectBypassRoute(logger *slog.Logger) netbind.Route {
 		return netbind.Route{}
 	}
 	if !route.Tunnel {
+		// VPN в режиме прокси туннеля не создаёт: маршрут прежний, но программы,
+		// читающие настройки Windows, ходят через него.
+		if settings, serr := (windowsPACSettings{}).Snapshot(); serr == nil {
+			if proxy := foreignProxy(settings); proxy != "" {
+				logger.Warn("маршрут по умолчанию: VPN-туннеля нет, в Windows включён сторонний прокси",
+					"прокси", proxy, "по_умолчанию", route.Default.Name)
+				return route
+			}
+		}
 		logger.Info("маршрут по умолчанию: стороннего VPN нет",
 			"по_умолчанию", route.Default.Name, "физический", route.Physical.Name)
 		return route
@@ -186,6 +195,18 @@ func detectBypassRoute(logger *slog.Logger) netbind.Route {
 	logger.Warn("обнаружен сторонний VPN: его интерфейс исключён из обхода",
 		"vpn", route.Default.Name, "адаптер", route.Physical.Name)
 	return route
+}
+
+// foreignProxy возвращает сторонний прокси из настроек Windows (адрес или
+// сценарий) или пустую строку. Собственные сценарии Evasion не считаются.
+func foreignProxy(s internetSettings) string {
+	if s.ProxyEnable != 0 && s.ProxyServer != "" {
+		return s.ProxyServer
+	}
+	if s.AutoConfigURL != "" && !(strings.HasPrefix(s.AutoConfigURL, "http://127.0.0.1:") && strings.Contains(s.AutoConfigURL, "/proxy.pac")) {
+		return s.AutoConfigURL
+	}
+	return ""
 }
 
 // discordSelfCheckHosts — узлы, без которых клиент Discord не проходит запуск.

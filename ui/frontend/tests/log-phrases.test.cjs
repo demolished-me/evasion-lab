@@ -36,3 +36,7 @@ test("the feed names the games the user added, and says nothing with an empty li
   assert.deepEqual([...gameEvents(["C:\\Games\\Albion-Online.exe","D:\\G\\Other.exe"],["c:\\games\\albion-online.exe"],2)].map((e)=>e.text),["Игра запущена: Albion-Online","Ждём запуск: Other"]);
   assert.equal(plain(line("маршрут Albion включён: жду запуск клиента")),"");
 });
+test("a proxy-mode VPN is reported as a foreign proxy, not as no VPN",()=>{
+  assert.equal(plain(line("маршрут по умолчанию: VPN-туннеля нет, в Windows включён сторонний прокси","прокси=127.0.0.1:10809 по_умолчанию=Ethernet")),"Включён сторонний прокси");
+  assert.equal(plain(line("маршрут по умолчанию: стороннего VPN нет","по_умолчанию=Ethernet физический=Ethernet")),"Сторонний VPN не найден");
+});
