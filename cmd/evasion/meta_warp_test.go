@@ -227,6 +227,8 @@ func TestMetaReserveQuietsYouTubeFlaky(t *testing.T) {
 	}
 	youtubeFlakyQuiet.Store(0)
 	p.liveHellos, p.liveRetx = 90, 65
+	p.flaky()
+	p.liveHellos, p.liveRetx = 90, 65
 	if _, _, bad := p.flaky(); !bad {
 		t.Fatal("вне паузы плохой профиль не замечен")
 	}

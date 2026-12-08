@@ -788,9 +788,29 @@ func TestYouTubeFlakyProfileIsReplacedByLiveRetransmits(t *testing.T) {
 	a, _ := recoveryFixture(t)
 	a.measure = func(context.Context, string, bool) []youtubeCheck { return goodYouTubeChecks(true) }
 	a.p.set("fake-sld")
-	a.p.mu.Lock()
-	a.p.liveHellos, a.p.liveRetx = 30, 10
-	a.p.mu.Unlock()
+	load := func(hellos, retx int, since time.Time) {
+		a.p.mu.Lock()
+		a.p.liveHellos, a.p.liveRetx, a.p.liveSince = hellos, retx, since
+		a.p.mu.Unlock()
+	}
+	// Одно окно с повторами — не приговор: так выглядит и смена сети.
+	load(30, 10, time.Time{})
+	a.round(context.Background())
+	if a.p.current() != "fake-sld" {
+		t.Fatal("profile dropped after a single window of retransmits")
+	}
+	// Чистое окно между двумя плохими сбрасывает счёт.
+	load(30, 0, time.Time{})
+	a.round(context.Background())
+	load(30, 10, time.Time{})
+	a.round(context.Background())
+	// Массовое переподключение за секунды не считается вовсе.
+	load(90, 80, time.Now())
+	a.round(context.Background())
+	if a.p.current() != "fake-sld" {
+		t.Fatal("profile dropped on a reconnect burst")
+	}
+	load(30, 10, time.Time{})
 	a.round(context.Background())
 	if a.p.current() == "fake-sld" {
 		t.Fatal("flaky profile kept", a.state)

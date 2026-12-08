@@ -75,6 +75,13 @@ const (
 	// чаще, ненадёжен: YouTube на нём открывается, а видео грузится с паузами.
 	youtubeFlakyMinHellos = 24
 	youtubeFlakyPercent   = 25
+	// Одно окно с повторами — ещё не приговор: браузер повторяет рукопожатия и
+	// без блокировки (смена сети, выход из сна, потери на линии). Профиль
+	// признаётся ненадёжным, только если повторы держатся столько окон подряд.
+	youtubeFlakyWindows = 2
+	// Окно, набравшее рукопожатия быстрее этого срока, — разовое массовое
+	// переподключение браузера, а не обычный просмотр; по нему не судим.
+	youtubeFlakyMinSpan = 10 * time.Second
 	// При переборе профиль принимается, только если выдержал столько проверок
 	// подряд: одна удачная проверка у профиля «через раз» — частая случайность.
 	youtubeScanPasses = 3
@@ -124,6 +131,10 @@ type youtubeMux struct {
 	// при текущем профиле. Повтор — рукопожатие не прошло с первого раза, и
 	// видео ждёт секунду и больше: так виден профиль, который «работает через раз».
 	liveHellos, liveRetx int
+	// liveSince — когда пришло первое рукопожатие текущего окна;
+	// flakyStreak — сколько окон подряд набрали долю повторов выше порога.
+	liveSince   time.Time
+	flakyStreak int
 }
 
 func newYouTubeMux(base proxy.StrategyProvider, scope *config.DomainSet) (*youtubeMux, error) {
@@ -157,6 +168,9 @@ func (p *youtubeMux) Select(m proxy.ConnMeta) proxy.Selection {
 	} else {
 		now := time.Now()
 		p.lastUse = now
+		if p.liveHellos == 0 {
+			p.liveSince = now
+		}
 		p.liveHellos++
 		if validMediaHost(m.SNI) {
 			host := strings.ToLower(m.SNI)
@@ -220,7 +234,7 @@ func (p *youtubeMux) ReportFailure(sni string, failed core.StrategyID) {
 func (p *youtubeMux) set(name string) {
 	p.mu.Lock()
 	if p.active != name {
-		p.liveHellos, p.liveRetx = 0, 0
+		p.liveHellos, p.liveRetx, p.flakyStreak = 0, 0, 0
 	}
 	p.active = name
 	p.mu.Unlock()
@@ -230,21 +244,35 @@ func (p *youtubeMux) set(name string) {
 // сорвалось после рукопожатия.
 func (p *youtubeMux) noteRetransmit() { p.mu.Lock(); p.liveRetx++; p.mu.Unlock() }
 
-// flaky — у текущего профиля повторяется заметная доля живых рукопожатий.
-// Счётчики обнуляются, чтобы следующая оценка шла по свежему трафику.
+// flaky — у текущего профиля заметная доля живых рукопожатий повторяется
+// несколько окон подряд. Счётчики окна обнуляются, чтобы следующая оценка шла
+// по свежему трафику; hellos и retx — данные последнего окна.
 func (p *youtubeMux) flaky() (hellos, retx int, bad bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if time.Now().Unix() < youtubeFlakyQuiet.Load() {
-		p.liveHellos, p.liveRetx = 0, 0
+		p.liveHellos, p.liveRetx, p.flakyStreak = 0, 0, 0
 		return 0, 0, false
 	}
 	hellos, retx = p.liveHellos, p.liveRetx
 	if hellos < youtubeFlakyMinHellos {
 		return hellos, retx, false
 	}
+	burst := !p.liveSince.IsZero() && time.Since(p.liveSince) < youtubeFlakyMinSpan
 	p.liveHellos, p.liveRetx = 0, 0
-	return hellos, retx, retx*100 >= hellos*youtubeFlakyPercent
+	switch {
+	case burst:
+		return hellos, retx, false
+	case retx*100 < hellos*youtubeFlakyPercent:
+		p.flakyStreak = 0
+		return hellos, retx, false
+	}
+	p.flakyStreak++
+	if p.flakyStreak < youtubeFlakyWindows {
+		return hellos, retx, false
+	}
+	p.flakyStreak = 0
+	return hellos, retx, true
 }
 func (p *youtubeMux) setImage(name string) { p.mu.Lock(); p.image = name; p.mu.Unlock() }
 func (p *youtubeMux) imageProfile() string {

@@ -91,6 +91,13 @@ const (
 	// interceptSegments — сегменты, по которым движок что-то решает: с данными
 	// или с флагами жизненного цикла потока.
 	interceptSegments = "(tcp.PayloadLength > 0 or tcp.Syn or tcp.Fin or tcp.Rst)"
+	// localDestinations — адресаты, которые за провайдера не выходят.
+	localDestinations = "(loopback" +
+		" or (ip.DstAddr >= 127.0.0.0 and ip.DstAddr <= 127.255.255.255)" +
+		" or (ip.DstAddr >= 10.0.0.0 and ip.DstAddr <= 10.255.255.255)" +
+		" or (ip.DstAddr >= 172.16.0.0 and ip.DstAddr <= 172.31.255.255)" +
+		" or (ip.DstAddr >= 192.168.0.0 and ip.DstAddr <= 192.168.255.255)" +
+		" or (ip.DstAddr >= 169.254.0.0 and ip.DstAddr <= 169.254.255.255))"
 	// rtcRedirectTarget — живой порт, на который уводятся душимые RTC-порты.
 	// 8443 выбран, потому что на нём голос discord.media стабилен, а входящего
 	// чужого трафика на нём почти нет (в отличие от 443) — фильтр входящих узкий.
@@ -98,6 +105,8 @@ const (
 	// flowCapacity — ёмкость таблицы потоков; при переполнении новые потоки идут
 	// прозрачно, без вытеснения (4.4).
 	flowCapacity = 4096
+	// engineHangExitCode — код выхода при срабатывании сторожа зависания.
+	engineHangExitCode = 75
 	// flowTTL — срок жизни записи потока без обновления.
 	flowTTL = 2 * time.Minute
 	// ksInterval, ksFailThreshold — период и порог killswitch: столько подряд
@@ -112,11 +121,14 @@ var (
 	// interceptFilter — фильтр WinDivert: исходящие TCP к HTTPS-портам и не наши
 	// собственные инъекции. Узкий фильтр оставляет движку только начало TLS-
 	// соединений; "not impostor" исключает повторный перехват своих инъекций.
-	interceptFilter = "outbound and tcp and " + interceptPorts + " and " + interceptSegments + " and not impostor"
+	// Локальные адресаты (петля, домашняя сеть, link-local) отсекает сам
+	// драйвер: сервисов из списка там нет, движку эти пакеты не нужны.
+	interceptFilter = "outbound and tcp and " + interceptPorts + " and " + interceptSegments +
+		" and not impostor and not " + localDestinations
 	// interceptFilterRedirect расширяет фильтр входящими с живого порта 8443:
 	// rtcredirect восстанавливает им исходный порт назначения. Чистые ACK не
 	// отсекаются, поскольку декоратору нужно переписать каждый исходящий сегмент.
-	interceptFilterRedirect = "((outbound and tcp and " + interceptPorts +
+	interceptFilterRedirect = "((outbound and tcp and " + interceptPorts + " and not " + localDestinations +
 		") or (inbound and tcp and tcp.SrcPort == 8443)) and not impostor"
 	inboundObserveFilter = "inbound and tcp and ((tcp.Syn and tcp.Ack) or tcp.Rst) and " +
 		makePortPredicate("tcp.SrcPort", interceptPortList)
@@ -557,6 +569,14 @@ func runIntercept(opts interceptOptions) error {
 		Exec:                  packetexec.New(),
 		Parse:                 intercept.TLSHelloParser,
 		Logger:                logger,
+		// Цикл застрял на пакете: перехваченный HTTPS стоит в очереди
+		// драйвера. Снимаем перехват сразу и выходим — оболочка поднимет
+		// движок заново.
+		OnHang: func(stuck time.Duration) {
+			logger.Error("движок завис на обработке пакета: перехват снят, движок перезапускается", "завис", stuck.Round(time.Millisecond))
+			_ = handle.Close()
+			os.Exit(engineHangExitCode)
+		},
 		OnStall: func(sni string, desynced bool) {
 			if desynced {
 				diag.stall(sni)
