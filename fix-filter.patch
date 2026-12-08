@@ -1,0 +1,165 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2223dcf..9d3e53a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,15 @@
+ Верхняя запись становится описанием релиза, если её обновили вместе с кодом
+ (см. `.github/workflows/release.yml`).
+ 
++## Исправлен запуск: «WinDivert — код 87» после обновления
++
++- **Движок снова запускается.** В прошлой версии фильтр перехвата был записан так, что
++  драйвер WinDivert его отклонял («WinDivert — код 87»), и обход не включался ни у кого.
++  Фильтр переписан; локальные адреса по-прежнему не перехватываются.
++- **Свой список IP работает на всех портах.** Его фильтр был записан с той же ошибкой и
++  молча включался только для HTTPS.
++- Добавлен тест, который не пропускает в выпуск фильтр с такой записью.
++
+ ## Большое обновление: только выбранные сервисы, локальный обход, WARP по списку
+ 
+ Evasion теперь работает только с сервисами, которые названы в программе: Discord, YouTube,
+diff --git a/cmd/evasion/filter_driver_syntax_test.go b/cmd/evasion/filter_driver_syntax_test.go
+new file mode 100644
+index 0000000..f0762fc
+--- /dev/null
++++ b/cmd/evasion/filter_driver_syntax_test.go
+@@ -0,0 +1,40 @@
++package main
++
++import (
++	"regexp"
++	"testing"
++
++	"github.com/fitting-1c/evasion/internal/iplist"
++	"github.com/fitting-1c/evasion/internal/windivert"
++)
++
++// Драйвер WinDivert отрицает только одно условие: «not (a or b)» он отклоняет
++// с кодом 87, и движок не стартует. Ни один фильтр так писать нельзя.
++func TestFiltersUseOnlyDriverSyntax(t *testing.T) {
++	set, err := iplist.Parse("50.19.208.10/32")
++	if err != nil {
++		t.Fatal(err)
++	}
++	negatedGroup := regexp.MustCompile(`(?i)(\bnot|!)\s*\(`)
++	for name, filter := range map[string]string{
++		"interceptFilter":          interceptFilter,
++		"interceptFilterRedirect":  interceptFilterRedirect,
++		"inboundObserveFilter":     inboundObserveFilter,
++		"youtubeDNSFilter":         youtubeDNSFilter,
++		"quicFilter":               quicFilter,
++		"voiceFilter":              voiceFilter,
++		"discordVoiceWARPFilter":   discordVoiceWARPFilter,
++		"telegramCallTunnelFilter": telegramCallTunnelFilter,
++		"ipListDesyncFilter":       ipListDesyncFilter(set),
++	} {
++		if negatedGroup.MatchString(filter) {
++			t.Errorf("%s: отрицание выражения в скобках: %s", name, filter)
++		}
++		if _, err := windivert.ParseFilter(filter); err != nil {
++			t.Errorf("%s: %v", name, err)
++		}
++	}
++	if _, err := windivert.ParseFilter("tcp and not (loopback or impostor)"); err == nil {
++		t.Error("разборщик должен отклонять «not (...)», как драйвер")
++	}
++}
+diff --git a/cmd/evasion/intercept.go b/cmd/evasion/intercept.go
+index 88a25f7..815781e 100644
+--- a/cmd/evasion/intercept.go
++++ b/cmd/evasion/intercept.go
+@@ -91,13 +91,15 @@ const (
+ 	// interceptSegments — сегменты, по которым движок что-то решает: с данными
+ 	// или с флагами жизненного цикла потока.
+ 	interceptSegments = "(tcp.PayloadLength > 0 or tcp.Syn or tcp.Fin or tcp.Rst)"
+-	// localDestinations — адресаты, которые за провайдера не выходят.
+-	localDestinations = "(loopback" +
+-		" or (ip.DstAddr >= 127.0.0.0 and ip.DstAddr <= 127.255.255.255)" +
+-		" or (ip.DstAddr >= 10.0.0.0 and ip.DstAddr <= 10.255.255.255)" +
+-		" or (ip.DstAddr >= 172.16.0.0 and ip.DstAddr <= 172.31.255.255)" +
+-		" or (ip.DstAddr >= 192.168.0.0 and ip.DstAddr <= 192.168.255.255)" +
+-		" or (ip.DstAddr >= 169.254.0.0 and ip.DstAddr <= 169.254.255.255))"
++	// notLocalDestinations — адресат выходит за провайдера: не петля, не
++	// домашняя сеть и не link-local. Записано без «not (...)»: драйвер WinDivert
++	// отрицает только отдельное условие, а не выражение в скобках (иначе код 87).
++	notLocalDestinations = "not loopback and (not ip or (" +
++		"(ip.DstAddr < 127.0.0.0 or ip.DstAddr > 127.255.255.255)" +
++		" and (ip.DstAddr < 10.0.0.0 or ip.DstAddr > 10.255.255.255)" +
++		" and (ip.DstAddr < 172.16.0.0 or ip.DstAddr > 172.31.255.255)" +
++		" and (ip.DstAddr < 192.168.0.0 or ip.DstAddr > 192.168.255.255)" +
++		" and (ip.DstAddr < 169.254.0.0 or ip.DstAddr > 169.254.255.255)))"
+ 	// rtcRedirectTarget — живой порт, на который уводятся душимые RTC-порты.
+ 	// 8443 выбран, потому что на нём голос discord.media стабилен, а входящего
+ 	// чужого трафика на нём почти нет (в отличие от 443) — фильтр входящих узкий.
+@@ -124,11 +126,11 @@ var (
+ 	// Локальные адресаты (петля, домашняя сеть, link-local) отсекает сам
+ 	// драйвер: сервисов из списка там нет, движку эти пакеты не нужны.
+ 	interceptFilter = "outbound and tcp and " + interceptPorts + " and " + interceptSegments +
+-		" and not impostor and not " + localDestinations
++		" and not impostor and " + notLocalDestinations
+ 	// interceptFilterRedirect расширяет фильтр входящими с живого порта 8443:
+ 	// rtcredirect восстанавливает им исходный порт назначения. Чистые ACK не
+ 	// отсекаются, поскольку декоратору нужно переписать каждый исходящий сегмент.
+-	interceptFilterRedirect = "((outbound and tcp and " + interceptPorts + " and not " + localDestinations +
++	interceptFilterRedirect = "((outbound and tcp and " + interceptPorts + " and " + notLocalDestinations +
+ 		") or (inbound and tcp and tcp.SrcPort == 8443)) and not impostor"
+ 	inboundObserveFilter = "inbound and tcp and ((tcp.Syn and tcp.Ack) or tcp.Rst) and " +
+ 		makePortPredicate("tcp.SrcPort", interceptPortList)
+@@ -142,6 +144,16 @@ func makePortPredicate(field string, ports []uint16) string {
+ 	return "(" + strings.Join(parts, " or ") + ")"
+ }
+ 
++// makePortExclusion — условие «порт не из списка» без «not (...)», которое
++// драйвер WinDivert не принимает.
++func makePortExclusion(field string, ports []uint16) string {
++	parts := make([]string, len(ports))
++	for i, port := range ports {
++		parts[i] = fmt.Sprintf("%s != %d", field, port)
++	}
++	return "(" + strings.Join(parts, " and ") + ")"
++}
++
+ // rtcRedirectFrom — душимые TSPU RTC-порты Cloudflare, которые при --rtc-redirect
+ // уводятся на rtcRedirectTarget. Это измеренная карта (443/8443 живые, эти —
+ // душатся после рукопожатия). Вынесена отдельным списком намеренно: это та
+diff --git a/cmd/evasion/iplist_desync.go b/cmd/evasion/iplist_desync.go
+index 96b68af..411ab65 100644
+--- a/cmd/evasion/iplist_desync.go
++++ b/cmd/evasion/iplist_desync.go
+@@ -29,7 +29,7 @@ func ipListDesyncFilter(set *iplist.Set) string {
+ 		return ""
+ 	}
+ 	return "outbound and not loopback and not impostor and " + dst +
+-		" and ((udp and udp.DstPort != 53 and udp.DstPort != 443) or (tcp and not " + interceptPorts + "))"
++		" and ((udp and udp.DstPort != 53 and udp.DstPort != 443) or (tcp and " + makePortExclusion("tcp.DstPort", interceptPortList) + "))"
+ }
+ 
+ // sinkFunc — PacketSink из функции.
+diff --git a/cmd/evasion/iplist_desync_test.go b/cmd/evasion/iplist_desync_test.go
+index d5efc8e..45365d2 100644
+--- a/cmd/evasion/iplist_desync_test.go
++++ b/cmd/evasion/iplist_desync_test.go
+@@ -46,7 +46,7 @@ func TestIPListDesyncFilter(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	f := ipListDesyncFilter(set)
+-	for _, want := range []string{"outbound", "not impostor", "ip.DstAddr == 50.19.208.10", "ip.DstAddr == 3.233.193.180", "udp.DstPort != 53", "tcp.DstPort == 443"} {
++	for _, want := range []string{"outbound", "not impostor", "ip.DstAddr == 50.19.208.10", "ip.DstAddr == 3.233.193.180", "udp.DstPort != 53", "tcp.DstPort != 443", "tcp.DstPort != 8443"} {
+ 		if !strings.Contains(f, want) {
+ 			t.Fatalf("filter %q lacks %q", f, want)
+ 		}
+diff --git a/internal/windivert/filter.go b/internal/windivert/filter.go
+index 6b40b70..3e27599 100644
+--- a/internal/windivert/filter.go
++++ b/internal/windivert/filter.go
+@@ -422,6 +422,10 @@ func (p *parser) unary() (node, error) {
+ 	case "":
+ 		return nil, fmt.Errorf("неожиданный конец")
+ 	case "not", "!":
++		// Как у настоящего драйвера: отрицается одно условие, не скобки.
++		if p.peek() == "(" {
++			return nil, fmt.Errorf("отрицание выражения в скобках WinDivert не принимает")
++		}
+ 		x, err := p.unary()
+ 		if err != nil {
+ 			return nil, err
