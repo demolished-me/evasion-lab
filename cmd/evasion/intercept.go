@@ -274,6 +274,9 @@ type interceptOptions struct {
 	ytStartProfile, ipListPath string
 	albionRoute                bool
 	discordVoiceWARP           bool
+	// discordOff — Discord выключен в интерфейсе: ни прокси, ни проверок, ни
+	// десинка его голоса.
+	discordOff bool
 }
 
 // runIntercept запускает системный перехват этапа 1 через WinDivert.
@@ -325,8 +328,13 @@ func runIntercept(opts interceptOptions) error {
 	if clearStaleSitePAC(windowsPACSettings{}, defaultDiscordTunnelListen) {
 		logger.Info("резерв сайтов: снят сценарий прокси, оставшийся от прошлого запуска")
 	}
-	startDiscordSelfCheck(ctx, route, logger)
-	if route.Tunnel && discordListen == "" {
+	if opts.discordOff {
+		voice = voiceMode{}
+		logger.Info("Discord выключен в списке сервисов: его трафик не трогается")
+	} else {
+		startDiscordSelfCheck(ctx, route, logger)
+	}
+	if !opts.discordOff && route.Tunnel && discordListen == "" {
 		dp, err := startDiscordDirectProxy(ctx, route, defaultDiscordTunnelListen, logger)
 		if err != nil {
 			logger.Error("прямой маршрут Discord мимо VPN недоступен", "err", err)
@@ -336,7 +344,7 @@ func runIntercept(opts interceptOptions) error {
 			logger.Info("Discord идёт через VPN; прямой путь — резерв на случай отказа VPN", "listen", discordListen, "адаптер", route.Physical.Name)
 		}
 	}
-	if !route.Tunnel && discordListen == "" {
+	if !opts.discordOff && !route.Tunnel && discordListen == "" {
 		dp, err := startDiscordWatchProxy(ctx, defaultDiscordTunnelListen, logger)
 		if err != nil {
 			logger.Warn("локальный прокси Discord не поднят, клиент идёт без него", "err", err)

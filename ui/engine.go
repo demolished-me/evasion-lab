@@ -47,11 +47,15 @@ type StartOptions struct {
 	// чтобы браузер сразу шёл по TCP с обходом. Автовосстановление работает
 	// поверх, как обычно.
 	Boost bool `json:"boost"`
+	// ServicesOff — сервисы, выключенные на экране «Сервисы», через запятую:
+	// discord, youtube, instagram, voice-warp. Их трафик движок не трогает.
+	ServicesOff string `json:"servicesOff"`
 }
 
 var (
 	allowedVoice = map[string]bool{"off": true, "ttl": true, "badsum": true, "ttl-quic": true, "badsum-quic": true}
 	allowedQuic  = map[string]bool{"off": true, "block": true, "desync": true}
+	allowedOff   = map[string]bool{"discord": true, "youtube": true, "instagram": true, "voice-warp": true}
 )
 
 func (o StartOptions) validate() error {
@@ -61,7 +65,22 @@ func (o StartOptions) validate() error {
 	if !allowedQuic[o.Quic] {
 		return fmt.Errorf("недопустимый режим QUIC %q", o.Quic)
 	}
+	for _, name := range o.servicesOff() {
+		if !allowedOff[name] {
+			return fmt.Errorf("неизвестный сервис %q", name)
+		}
+	}
 	return nil
+}
+
+func (o StartOptions) servicesOff() []string {
+	var out []string
+	for _, name := range strings.Split(o.ServicesOff, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // LogLine — строка журнала движка (slog JSON со stderr) в удобном виде.
@@ -217,6 +236,9 @@ func (m *engineManager) start(l layout, opts StartOptions, gameFlags ...string) 
 		// провайдеров ложные ClientHello гасят соединение, а чистый разрез
 		// проходит (видеосерверы на нём работали, сайт и превью на fake — нет).
 		args = append(args, "--youtube-profile", "split-sld")
+	}
+	if off := opts.servicesOff(); len(off) > 0 {
+		args = append(args, "--services-off", strings.Join(off, ","))
 	}
 	args = append(args, customIPArgs(l.Base)...)
 	if len(gameFlags) > 0 {

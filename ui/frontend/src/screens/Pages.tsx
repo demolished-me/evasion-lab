@@ -6,7 +6,7 @@ import {
   api, type AppState, type CustomIPs, type DiagnosticItem, type DiagnosticTone, type DoctorCheck, type ErrorReportsState, type GameFilterSettings, type GameFilterView,
   type BrowserMusicView, type NetworkTuningView, type ReportTelegramState, type ServiceDiagnostic, type SpeedSample, type TargetGroup, type TelegramRoute, type TelegramState,
 } from "../api";
-import { loadOptions } from "../preferences";
+import { loadOptions, savePreference, servicesOff, type ServiceId } from "../preferences";
 import { gameConnectionNote, gameStatus } from "../gameStatus";
 import { copyAddressAndOpenMusicBrowser, musicBrowsers, type MusicBrowser } from "../musicBrowserSetup";
 import { speedChart } from "../speedChart";
@@ -128,6 +128,18 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
   const [ipError, setIPError] = useState("");
   useEffect(() => { api.getCustomIPs().then(setIPs).catch((e) => setIPError(String(e))); }, []);
   const services = useMemo(() => groupServices(targets.value ?? []), [targets.value]);
+  // Выключенные сервисы хранятся в параметрах подключения: движок не получает
+  // их группы и не запускает их части.
+  const [off, setOff] = useState<ServiceId[]>(() => servicesOff(loadOptions()));
+  const [dirty, setDirty] = useState(false);
+  const setService = (id: ServiceId, on: boolean) => {
+    const next = on ? off.filter((x) => x !== id) : [...off.filter((x) => x !== id), id];
+    setOff(next);
+    setDirty(true);
+    savePreference("evasion-connection-options", JSON.stringify({ ...loadOptions(), servicesOff: next.join(",") }));
+  };
+  const isOn = (id: string) => !off.includes(id as ServiceId);
+  const canToggle = (kind: ServiceKey): kind is "discord" | "youtube" | "instagram" => kind === "discord" || kind === "youtube" || kind === "instagram";
   const running = state?.engine?.phase === "running" || state?.engine?.phase === "starting";
   const live = state?.engine?.phase === "running";
   const telegram = state?.telegram;
@@ -146,24 +158,30 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
             <article className="svccard svccard--big">
               <header className="svccard__head">
                 <ServiceMark kind="discord" big />
-                <div><strong>Discord</strong></div>
+                <div style={{ flex: 1 }}><strong>Discord</strong></div>
+                <Toggle label="Discord" checked={isOn("discord")} onChange={(v) => setService("discord", v)} />
               </header>
               <ul className="svcparts">
                 {discord.groups.map((g) => (
                   <li key={g.name} tabIndex={0} data-tip={groupTip(g, live)}>
                     <PartGlyph name={g.name} />
                     <span>{discordParts[g.name] ?? g.name}</span>
-                    <i className={live ? "svc-dot svc-dot--on" : "svc-dot"} />
+                    <i className={live && isOn("discord") ? "svc-dot svc-dot--on" : "svc-dot"} />
                   </li>
                 ))}
+                <li tabIndex={0} data-tip={"Без стороннего VPN звук, видео и демонстрация экрана Discord идут через туннель Cloudflare WARP.\nВыключено: звук идёт напрямую"}>
+                  <PartGlyph name="discord_voice" />
+                  <span>Голос через WARP</span>
+                  <Toggle label="Голос Discord через WARP" checked={isOn("discord") && isOn("voice-warp")} disabled={!isOn("discord")} onChange={(v) => setService("voice-warp", v)} />
+                </li>
               </ul>
             </article>
           )}
           {rest.map((x) => {
             const strategy = x.groups.find((g) => g.active)?.active;
             return (
-              <article className="svccard" key={x.id} data-tip={!live ? "Обход выключен" : strategy ? `Обход включён · стратегия ${strategy}` : "Обход включён"}>
-                <div className="svccard__top"><ServiceMark kind={x.kind} /><i className={live ? "svc-dot svc-dot--on" : "svc-dot"} /></div>
+              <article className="svccard" key={x.id} data-tip={!isOn(x.kind) ? "Сервис выключен: Evasion его не трогает" : !live ? "Обход выключен" : strategy ? `Обход включён · стратегия ${strategy}` : "Обход включён"}>
+                <div className="svccard__top"><ServiceMark kind={x.kind} />{canToggle(x.kind) ? <Toggle label={x.name} checked={isOn(x.kind)} onChange={(v) => canToggle(x.kind) && setService(x.kind, v)} /> : <i className={live ? "svc-dot svc-dot--on" : "svc-dot"} />}</div>
                 <div className="svccard__name"><strong>{x.name}</strong>{x.kind === "other" && <small>{x.note}</small>}</div>
               </article>
             );
@@ -187,6 +205,7 @@ export function ServicesScreen({ state, onOpen }: { state: AppState | null; onOp
           </article>
         </div>
       )}
+      {dirty && running && <Note tone="warn" icon="alert">Список сервисов изменён. Он применится после переподключения обхода.</Note>}
       <div className="svc-guard" tabIndex={0} data-tip={`Банки, Госуслуги, Яндекс, VK и зоны ${RU_ZONES.slice(0, 3).join(", ")} исключены заранее${removed.length ? `. Из config.json убрано: ${removed.join(", ")}` : ""}`}>
         <Icon name="shield" size={15} />
         <span>Российские сервисы — без обхода</span>

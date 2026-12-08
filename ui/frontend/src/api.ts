@@ -58,6 +58,7 @@ export type StartOptions = {
   observe: boolean;
   restartDiscord: boolean;
   boost: boolean;
+  servicesOff: string;
 };
 
 export type EngineState = {
