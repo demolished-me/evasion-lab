@@ -6,7 +6,7 @@ export function connectionLogs(state: AppState | null): LogLine[] {
 }
 
 // The journal behind the session window keeps its place while the Home screen is away: switching tabs must not start it over.
-export type FlowEvent = { key: string; text: string };
+export type FlowEvent = { key: string; text: string; keep?: boolean };
 export type FlowRow = { id: number; text: string };
 export type Flow = { session: string; rows: FlowRow[]; cursor: number; at: number; seen: string[] };
 
@@ -43,7 +43,7 @@ export function advance(flow: Flow, events: FlowEvent[], now: number, count = 1)
 export function resume(flow: Flow, session: string, events: FlowEvent[], now: number): Flow {
   if (flow.session !== session) {
     const start = emptyFlow(session);
-    return advance({ ...start, seen: events.slice(0, -OPENING).map((event) => event.key).slice(-SEEN) }, events, now, OPENING);
+    return advance({ ...start, seen: events.slice(0, -OPENING).filter((event) => !event.keep).map((event) => event.key).slice(-SEEN) }, events, now, OPENING);
   }
   return advance(flow, events, now, Math.max(1, Math.min(ROWS + 1, Math.floor((now - flow.at) / STEP))));
 }

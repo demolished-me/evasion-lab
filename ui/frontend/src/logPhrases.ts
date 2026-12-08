@@ -150,7 +150,9 @@ export function gameEvents(executables: string[], running: string[], round: numb
 }
 
 // Every phrase of the journal in order, each tied to the event it came from: the feed shows an event once.
-export type Said = { key: string; text: string };
+// keep: a state the user must see even when it was logged before the feed opened.
+export type Said = { key: string; text: string; keep?: boolean };
+const KEEP = /^(Сторонний VPN не найден|Включён сторонний|Запущен .*: туннеля нет)/;
 export function events(lines: (Line & { at?: string })[]): Said[] {
-  return lines.flatMap((line) => said(line).map((text) => ({ key: `${line.at ?? ""}|${text}`, text })));
+  return lines.flatMap((line) => said(line).map((text) => ({ key: `${line.at ?? ""}|${text}`, text, ...(KEEP.test(text) ? { keep: true } : {}) })));
 }

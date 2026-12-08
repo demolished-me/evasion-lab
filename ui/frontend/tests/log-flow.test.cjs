@@ -22,3 +22,4 @@ test("Home and Diagnostics share the latest 400 engine and Telegram events in ti
   assert.equal(connectionLogs(null).length, 0);
   assert.equal(connectionLogs({ engine: { logs: [entry(1)] } })[0].msg, "1");
 });
+test("a kept event from before the opening window is still shown",()=>{const list=ev(10);list[1].keep=true;const flow=resume(emptyFlow(),"s1",list,1000);assert.ok(texts(flow).includes("t1"));assert.equal(texts(resume(flow,"s1",list,1000+STEP*20)).filter((t)=>t==="t1").length,1);});

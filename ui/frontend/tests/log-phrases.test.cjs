@@ -43,3 +43,7 @@ test("a proxy-mode VPN is reported as a foreign proxy, not as no VPN",()=>{
 test("a running VPN client without a tunnel is named",()=>{
   assert.equal(plain(line("маршрут по умолчанию: VPN-туннеля нет, запущен VPN-клиент","клиент=Happ.exe по_умолчанию=Ethernet")),"Запущен Happ: туннеля нет");
 });
+test("the VPN state is marked to be kept in the feed",()=>{
+  const out=[...events([{at:"t1",...line("маршрут по умолчанию: VPN-туннеля нет, в Windows включён сторонний прокси","прокси=127.0.0.1:10809")},{at:"t2",...line("YouTube: состояние автоподбора","состояние=healthy")}])];
+  assert.equal(out[0].keep,true);assert.equal(out[1].keep,undefined);
+});
