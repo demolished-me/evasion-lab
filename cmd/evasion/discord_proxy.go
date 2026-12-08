@@ -181,28 +181,66 @@ func detectBypassRoute(logger *slog.Logger) netbind.Route {
 	if !route.Tunnel {
 		// VPN в режиме прокси туннеля не создаёт: маршрут прежний, но программы,
 		// читающие настройки Windows, ходят через него.
-		if settings, serr := (windowsPACSettings{}).Snapshot(); serr == nil {
-			if proxy := foreignProxy(settings); proxy != "" {
-				logger.Warn("маршрут по умолчанию: VPN-туннеля нет, в Windows включён сторонний прокси",
-					"прокси", proxy, "по_умолчанию", route.Default.Name)
-				return route
-			}
-		}
-		// VPN-клиент с собственным локальным портом не виден ни в маршрутах, ни в
-		// настройках Windows — только как запущенная программа.
-		if clients := gamefilter.SystemImages(vpnClientImages...); len(clients) > 0 {
-			logger.Warn("маршрут по умолчанию: VPN-туннеля нет, запущен VPN-клиент",
-				"клиент", filepath.Base(clients[0]), "по_умолчанию", route.Default.Name)
-			return route
-		}
-		logger.Info("маршрут по умолчанию: стороннего VPN нет",
-			"по_умолчанию", route.Default.Name, "физический", route.Physical.Name)
+		logProxyVPN(logger, currentProxyVPN(), route.Default.Name)
 		return route
 	}
 	windivert.SetExcludedInterface(route.Default.Index)
 	logger.Warn("обнаружен сторонний VPN: его интерфейс исключён из обхода",
 		"vpn", route.Default.Name, "адаптер", route.Physical.Name)
 	return route
+}
+
+// proxyVPN — сторонний VPN без туннеля: прокси в настройках Windows или, если
+// его там нет, запущенная программа VPN с собственным локальным портом.
+type proxyVPN struct{ proxy, client string }
+
+func currentProxyVPN() proxyVPN {
+	if settings, err := (windowsPACSettings{}).Snapshot(); err == nil {
+		if proxy := foreignProxy(settings); proxy != "" {
+			return proxyVPN{proxy: proxy}
+		}
+	}
+	if clients := gamefilter.SystemImages(vpnClientImages...); len(clients) > 0 {
+		return proxyVPN{client: filepath.Base(clients[0])}
+	}
+	return proxyVPN{}
+}
+
+func logProxyVPN(logger *slog.Logger, v proxyVPN, adapter string) {
+	switch {
+	case v.proxy != "":
+		logger.Warn("маршрут по умолчанию: VPN-туннеля нет, в Windows включён сторонний прокси", "прокси", v.proxy, "по_умолчанию", adapter)
+	case v.client != "":
+		logger.Warn("маршрут по умолчанию: VPN-туннеля нет, запущен VPN-клиент", "клиент", v.client, "по_умолчанию", adapter)
+	default:
+		logger.Info("маршрут по умолчанию: стороннего VPN нет", "по_умолчанию", adapter)
+	}
+}
+
+// watchProxyVPN пишет в журнал, когда VPN в режиме прокси включили или
+// выключили при работающем обходе. Смена подтверждается второй проверкой:
+// клиент меняет настройки в несколько шагов.
+func watchProxyVPN(ctx context.Context, detect func() proxyVPN, interval time.Duration, changed func(proxyVPN)) {
+	current, candidate, streak := detect(), proxyVPN{}, 0
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now := detect()
+		switch {
+		case now == current:
+			streak = 0
+		case streak > 0 && now == candidate:
+			current, streak = now, 0
+			changed(now)
+		default:
+			candidate, streak = now, 1
+		}
+	}
 }
 
 // vpnClientImages — программы VPN, работающие через локальный прокси без туннеля.

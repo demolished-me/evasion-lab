@@ -92,7 +92,8 @@ func runAlbionRoute(ctx context.Context, dir string, exes []string, logger *slog
 	waiting := false
 	for ctx.Err() == nil {
 		// Игра не добавлена пользователем в «Игры» — маршрут её не ждёт и не трогает.
-		if !albionSelected(albionGamesFile) {
+		selected, ok := albionSelection(albionGamesFile)
+		if !ok {
 			waiting = false
 			albionSleep(ctx, 2*time.Second)
 			continue
@@ -101,7 +102,7 @@ func runAlbionRoute(ctx context.Context, dir string, exes []string, logger *slog
 			waiting = true
 			logger.Info("маршрут Albion включён: жду запуск клиента")
 		}
-		images := albionRunning(exes)
+		images := albionChosen(albionRunning(exes), selected)
 		if len(images) == 0 {
 			albionSleep(ctx, 2*time.Second)
 			continue
@@ -160,28 +161,57 @@ func startAlbionRoute(ctx context.Context, dir string, logger *slog.Logger) func
 var albionGamesFile string
 
 func albionSelected(file string) bool {
+	_, ok := albionSelection(file)
+	return ok
+}
+
+// albionSelection — файлы клиента Albion, добавленные пользователем в «Игры».
+// ok=false: игра не добавлена или игровой фильтр выключен. Без файла списка
+// (запуск из командной строки) подходит любой клиент.
+func albionSelection(file string) (paths []string, ok bool) {
 	if file == "" {
-		return true
+		return nil, true
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	var list struct {
+		Mode        string   `json:"mode"`
 		Executables []string `json:"executables"`
 	}
-	if json.Unmarshal(raw, &list) != nil {
-		return false
+	if json.Unmarshal(raw, &list) != nil || list.Mode == "off" {
+		return nil, false
 	}
 	for _, exe := range list.Executables {
 		name := exe[strings.LastIndexAny(exe, `\/`)+1:]
 		for _, client := range albion.ClientExecutables() {
 			if strings.EqualFold(name, client) {
-				return true
+				paths = append(paths, exe)
 			}
 		}
 	}
-	return false
+	return paths, len(paths) > 0
+}
+
+// albionChosen оставляет из запущенных клиентов те, чей файл добавил
+// пользователь: чужая программа с тем же именем маршрут не включает.
+func albionChosen(images, selected []string) []string {
+	if selected == nil {
+		return images
+	}
+	key := func(p string) string { return strings.ToLower(strings.ReplaceAll(p, "\\", "/")) }
+	want := map[string]bool{}
+	for _, p := range selected {
+		want[key(p)] = true
+	}
+	var out []string
+	for _, image := range images {
+		if want[key(image)] {
+			out = append(out, image)
+		}
+	}
+	return out
 }
 
 // albionRunning возвращает запущенные процессы клиента; заданные вручную exe
@@ -255,7 +285,13 @@ func albionWARPRoute(dir string, exes, images []string) warpUDPRoute {
 		ready:   "туннель готов, недоступные регионы идут через WARP",
 		moved:   "потоки игры переведены на новый туннель",
 		options: gamefilter.Options{Mode: "strong", Protocol: "udp", Executables: mergeImages(exes, albionDesyncTargets(images))},
-		running: func() []string { return albionRunning(exes) },
+		running: func() []string {
+			selected, ok := albionSelection(albionGamesFile)
+			if !ok {
+				return nil
+			}
+			return albionChosen(albionRunning(exes), selected)
+		},
 		open: func(ctx context.Context, logger *slog.Logger, _ int) (*tunnel.Tunnel, error) {
 			return openAlbionWARP(ctx, dir, logger)
 		},

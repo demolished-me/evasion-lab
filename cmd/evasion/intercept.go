@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -325,6 +326,9 @@ func runIntercept(opts interceptOptions) error {
 	discordListen := ""
 	discordForce := false
 	route := detectBypassRoute(logger)
+	if !route.Tunnel && runtime.GOOS == "windows" {
+		go watchProxyVPN(ctx, currentProxyVPN, vpnWatchInterval, func(v proxyVPN) { logProxyVPN(logger, v, route.Default.Name) })
+	}
 	if clearStaleSitePAC(windowsPACSettings{}, defaultDiscordTunnelListen) {
 		logger.Info("резерв сайтов: снят сценарий прокси, оставшийся от прошлого запуска")
 	}

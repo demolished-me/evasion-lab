@@ -152,11 +152,7 @@ func (r *metaReserve) restore() {
 	}
 	if len(r.until) > 0 {
 		r.log.Info("резерв Instagram: домены из прошлого запуска сразу идут через WARP", "домены", r.tunneled())
-		go func() {
-			if r.waitTunnel() {
-				r.publish()
-			}
-		}()
+		go r.engage()
 	}
 }
 
@@ -220,10 +216,40 @@ func (r *metaReserve) Stall(sni string) {
 	r.log.Warn("резерв Instagram: соединения срываются под обходом, Instagram и Threads переводятся в WARP", "домен", d, "на", metaHostTTL.String())
 	go func() {
 		r.persist()
-		if r.waitTunnel() && r.publish() {
+		if r.engage() {
 			r.log.Info("резерв Instagram: Instagram и Threads идут через WARP", "доменов", len(r.domains))
 		}
 	}()
+}
+
+// engage поднимает туннель и прописывает сценарий. Пока в Windows стоит чужой
+// прокси, браузер до туннеля не дойдёт — туннель не поднимается.
+func (r *metaReserve) engage() bool {
+	if r.held() {
+		return false
+	}
+	return r.waitTunnel() && r.publish()
+}
+
+func foreignSettings(current internetSettings, prefix string) bool {
+	ours := strings.HasPrefix(current.AutoConfigURL, prefix)
+	return (current.AutoConfigURL != "" && !ours) || (current.ProxyEnable != 0 && current.ProxyServer != "")
+}
+
+// held — в Windows стоит чужой прокси; резерв ждёт, пока его уберут.
+func (r *metaReserve) held() bool {
+	current, err := r.settings.Snapshot()
+	if err != nil || !foreignSettings(current, r.prefix) {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.blocked && !r.closed {
+		r.blocked = true
+		r.log.Warn("резерв Instagram: в Windows уже настроен свой прокси или сценарий, он не тронут; домены остаются на прямом пути")
+		go r.republish()
+	}
+	return true
 }
 
 // waitTunnel поднимает туннель и ждёт его готовности.
@@ -359,7 +385,7 @@ func (r *metaReserve) publish() bool {
 		return false
 	}
 	ours := strings.HasPrefix(current.AutoConfigURL, r.prefix)
-	if (current.AutoConfigURL != "" && !ours) || (current.ProxyEnable != 0 && current.ProxyServer != "") {
+	if foreignSettings(current, r.prefix) {
 		// Чужой прокси могут выключить (VPN-клиент отключили): тогда сценарий ставится без перезапуска.
 		if !r.blocked {
 			r.blocked = true
@@ -401,7 +427,10 @@ func (r *metaReserve) republish() {
 			return
 		case <-time.After(r.foreignRetry):
 		}
-		installed := r.publish()
+		if current, err := r.settings.Snapshot(); err == nil && foreignSettings(current, r.prefix) {
+			continue
+		}
+		installed := r.waitTunnel() && r.publish()
 		r.mu.Lock()
 		done := r.closed || r.refused || !r.blocked
 		r.mu.Unlock()

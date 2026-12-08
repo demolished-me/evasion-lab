@@ -171,6 +171,12 @@ func TestMetaReserveInstallsAfterForeignProxyGone(t *testing.T) {
 	if s, _ := pac.Snapshot(); s.AutoConfigURL != "" {
 		t.Fatalf("сценарий поставлен поверх чужого прокси: %q", s.AutoConfigURL)
 	}
+	r.mu.Lock()
+	up := r.tunnel != nil || r.opening
+	r.mu.Unlock()
+	if up {
+		t.Fatal("туннель поднят при чужом прокси")
+	}
 	pac.mu.Lock()
 	pac.cur.ProxyEnable = 0
 	pac.mu.Unlock()
