@@ -1,6 +1,6 @@
 package updatesign
 
-const ReleasePublicKey = "95b21520bbe32c7b006d06e5fafc2c35f64803185d6f1a1a4494a09f25b14d6f"
+const ReleasePublicKey = "df84a0170d77b081cfbaabd7a536ba7d6c209be041fb730fec70cb6fe68ae8fb"
 
 func Message(tag, digest string) []byte {
 	return []byte("evasion-update-v1\n" + tag + "\n" + digest)

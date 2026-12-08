@@ -25,8 +25,8 @@ env:
   # Адрес сервиса отчётов об ошибках (server/report-relay, ставится
   # server/report-relay/deploy/setup.sh). Переопределяется переменной
   # репозитория Settings → Secrets and variables → Actions → Variables →
-  # REPORT_ENDPOINT; пустая строка там выключает автоотправку.
-  REPORT_ENDPOINT: ${{ vars.REPORT_ENDPOINT || 'https://46-226-161-9.sslip.io/v1/report' }}
+  # REPORT_ENDPOINT; пока она не задана, автоотправка выключена.
+  REPORT_ENDPOINT: ${{ vars.REPORT_ENDPOINT || '' }}
 
 jobs:
   # Тесты движка, оболочки, фронтенда и relay. Упали — релиза нет.

@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/darkandcryssis-eng/evasion-desktop/releases/latest/download/Evasion.exe"><picture><source media="(prefers-color-scheme: light)" srcset="docs/readme/download-light.svg"><img src="docs/readme/download.svg" alt="Скачать Evasion для Windows 10 или 11, x64" width="300"></picture></a>
+  <a href="https://github.com/demolished-me/evasion-lab/releases/latest/download/Evasion.exe"><picture><source media="(prefers-color-scheme: light)" srcset="docs/readme/download-light.svg"><img src="docs/readme/download.svg" alt="Скачать Evasion для Windows 10 или 11, x64" width="300"></picture></a>
   &nbsp;
-  <a href="https://github.com/darkandcryssis-eng/evasion-desktop/releases/latest/download/Evasion-macOS.zip"><picture><source media="(prefers-color-scheme: light)" srcset="docs/readme/download-mac-light.svg"><img src="docs/readme/download-mac.svg" alt="Скачать Evasion для macOS 11 и новее, Intel и Apple Silicon" width="300"></picture></a>
+  <a href="https://github.com/demolished-me/evasion-lab/releases/latest/download/Evasion-macOS.zip"><picture><source media="(prefers-color-scheme: light)" srcset="docs/readme/download-mac-light.svg"><img src="docs/readme/download-mac.svg" alt="Скачать Evasion для macOS 11 и новее, Intel и Apple Silicon" width="300"></picture></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/darkandcryssis-eng/evasion-desktop/releases/latest"><img alt="Последняя версия" src="https://img.shields.io/github/v/release/darkandcryssis-eng/evasion-desktop?style=flat-square&color=7d6bff&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F"></a>
-  <a href="https://github.com/darkandcryssis-eng/evasion-desktop/releases"><img alt="Скачивания" src="https://img.shields.io/github/downloads/darkandcryssis-eng/evasion-desktop/total?style=flat-square&color=18181b&label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D1%8F"></a>
+  <a href="https://github.com/demolished-me/evasion-lab/releases/latest"><img alt="Последняя версия" src="https://img.shields.io/github/v/release/demolished-me/evasion-lab?style=flat-square&color=7d6bff&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F"></a>
+  <a href="https://github.com/demolished-me/evasion-lab/releases"><img alt="Скачивания" src="https://img.shields.io/github/downloads/demolished-me/evasion-lab/total?style=flat-square&color=18181b&label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D1%8F"></a>
   <img alt="Windows 10/11 и macOS 11+" src="https://img.shields.io/badge/Windows%2010%2F11%20%C2%B7%20macOS%2011%2B-18181b?style=flat-square">
   <img alt="Без VPN и регистрации" src="https://img.shields.io/badge/%D0%B1%D0%B5%D0%B7%20VPN%20%D0%B8%20%D1%80%D0%B5%D0%B3%D0%B8%D1%81%D1%82%D1%80%D0%B0%D1%86%D0%B8%D0%B8-18181b?style=flat-square">
 </p>
@@ -21,7 +21,7 @@
   <a href="#звонки-telegram">Звонки Telegram</a> ·
   <a href="#как-это-работает">Как это работает</a> ·
   <a href="#частые-вопросы">Вопросы</a> ·
-  <a href="https://github.com/darkandcryssis-eng/evasion-desktop/releases">Версии</a>
+  <a href="https://github.com/demolished-me/evasion-lab/releases">Версии</a>
 </p>
 
 https://github.com/user-attachments/assets/37a27351-3386-4c18-a6b2-18c3975ca22a
@@ -48,7 +48,7 @@ Evasion сам проверяет наличие новых версий. В Win
 
 ### Windows
 
-1. Скачайте [Evasion.exe](https://github.com/darkandcryssis-eng/evasion-desktop/releases/latest/download/Evasion.exe) в любую папку и запустите его. Установка не требуется.
+1. Скачайте [Evasion.exe](https://github.com/demolished-me/evasion-lab/releases/latest/download/Evasion.exe) в любую папку и запустите его. Установка не требуется.
 2. Подтвердите запрос прав администратора. Они нужны сетевому драйверу.
 3. Нажмите на кольцо в главном окне. Статус «Вы подключены» и таймер справа покажут, что сессия началась. Окно можно свернуть в трей.
 
@@ -61,7 +61,7 @@ Evasion сам проверяет наличие новых версий. В Win
 
 ### macOS
 
-1. Скачайте [Evasion-macOS.zip](https://github.com/darkandcryssis-eng/evasion-desktop/releases/latest/download/Evasion-macOS.zip), распакуйте архив и перенесите `Evasion.app` в «Программы».
+1. Скачайте [Evasion-macOS.zip](https://github.com/demolished-me/evasion-lab/releases/latest/download/Evasion-macOS.zip), распакуйте архив и перенесите `Evasion.app` в «Программы».
 2. При первом открытии macOS может заблокировать приложение без подписи Apple. Откройте **Системные настройки → Конфиденциальность и безопасность → Всё равно открыть**.
 3. Нажмите на кольцо и подтвердите запрос пароля администратора. При первом включении после каждого запуска он нужен для работы с сетевым трафиком.
 
@@ -218,7 +218,7 @@ Telegram уходят в туннель Cloudflare WARP только тогда,
 Откройте журнал в «Инструменты» → «Диагностика» и позвоните ещё раз. Строка «пробуем маскировку …»
 значит, что провайдер режет туннель и Evasion подбирает обход — дайте звонку 10–20 секунд.
 Если проблема не уходит, пришлите журнал вместе с названием провайдера в
-[Issues](https://github.com/darkandcryssis-eng/evasion-desktop/issues).
+[Issues](https://github.com/demolished-me/evasion-lab/issues).
 
 </details>
 

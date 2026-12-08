@@ -33,7 +33,7 @@ var updateFirstCheck = 10 * time.Second
 
 // updateReleases — страница релизов; проверочная сборка может подменить её
 // через -X main.updateReleases=... и обновляться с тестового сервера.
-var updateReleases = "https://github.com/darkandcryssis-eng/evasion-desktop/releases"
+var updateReleases = "https://github.com/demolished-me/evasion-lab/releases"
 
 var updatePublicKey = updatesign.ReleasePublicKey
 
