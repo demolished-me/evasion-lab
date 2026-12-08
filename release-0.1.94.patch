@@ -1,0 +1,356 @@
+From 96cf34d64a107e64f90e124bfec83af30c6b5448 Mon Sep 17 00:00:00 2001
+From: "god.memphis66.6" <god.memphis66.6@gmail.com>
+Date: Tue, 8 Dec 2026 05:12:01 +0000
+Subject: [PATCH] WARP: give the proven endpoint time for a handshake retry;
+ self-check and fast reopen of the Instagram tunnel
+
+Co-Authored-By: Devin AI <158243242+devin-ai-integration[bot]@users.noreply.github.com>
+---
+ CHANGELOG.md                      | 12 ++++
+ cmd/evasion/albion_warp_tunnel.go | 17 +++++-
+ cmd/evasion/meta_warp.go          | 89 +++++++++++++++++++++++++---
+ cmd/evasion/meta_warp_test.go     | 96 +++++++++++++++++++++++++++++++
+ cmd/evasion/warp_proven_test.go   | 10 ++++
+ 5 files changed, 215 insertions(+), 9 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5cc325c..eedd6c1 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,18 @@
+ Верхняя запись становится описанием релиза, если её обновили вместе с кодом
+ (см. `.github/workflows/release.yml`).
+ 
++## WARP устойчивее
++
++- **Проверенный адрес WARP больше не отбрасывается из-за одной потерянной посылки.** Туннель
++  ждал ответа на нём 3 секунды, а WireGuard повторяет рукопожатие только через 5: при одной
++  потере программа бросала рабочий адрес и перебирала все порты заново. Теперь ожидание 7 секунд.
++- **Туннель Instagram и Threads проверяется сам.** Пока через него идут домены, раз в 20 секунд
++  через туннель открывается проверочное соединение; умерший туннель сразу заменяется новым, не
++  дожидаясь, пока в него упрётся браузер.
++- **После срыва туннель Instagram поднимается сразу.** Раньше после трёх сорванных соединений
++  новый туннель поднимался только через минуту, а после неудачного подъёма — через 3 минуты.
++  Теперь подъём начинается сразу, а пауза после неудачи растёт от 15 секунд до 3 минут.
++
+ ## Discord запускается без долгого «Checking for updates»
+ 
+ - **Запомненный адрес Discord перепроверяется до запуска клиента.** Адрес, работавший в
+diff --git a/cmd/evasion/albion_warp_tunnel.go b/cmd/evasion/albion_warp_tunnel.go
+index ac90958..f4cf28b 100644
+--- a/cmd/evasion/albion_warp_tunnel.go
++++ b/cmd/evasion/albion_warp_tunnel.go
+@@ -25,8 +25,21 @@ const (
+ 	warpRegisterHost  = "api.cloudflareclient.com"
+ 	warpRegisterTries = 8
+ 	warpRegisterWait  = 12 * time.Second
++	// warpProvenWait — сколько ждать рукопожатия на проверенном адресе.
++	// WireGuard повторяет рукопожатие через 5 с: за 3 с одна потерянная
++	// посылка отбрасывала рабочий адрес и запускала перебор всех портов.
++	warpProvenWait = 7 * time.Second
+ )
+ 
++// warpAttemptWait — ожидание рукопожатия на один адрес: проверенному адресу
++// даётся время на повтор рукопожатия.
++func warpAttemptWait(portWait time.Duration, only string) time.Duration {
++	if only != "" {
++		return max(portWait, warpProvenWait)
++	}
++	return portWait
++}
++
+ // warpReserveBatch — сколько портов WARP пробуется одновременно: по одному
+ // перебор 41 порта занимал до двух минут на каждую маскировку.
+ const warpReserveBatch = 8
+@@ -40,7 +53,7 @@ var errWARPRegister = errors.New("регистрация")
+ func warpAccountFor(ctx context.Context, path, stateFile string, logger *slog.Logger) (*warp.Account, error) {
+ 	acc, err := loadWARPAccount(path)
+ 	if err != nil {
+-		logger.Info(warpOwner(stateFile)+": WARP регистрация устройства")
++		logger.Info(warpOwner(stateFile) + ": WARP регистрация устройства")
+ 		// Провайдер может резать сам узел регистрации по имени. Он входит в
+ 		// радиус обхода, и каждый срыв сдвигает ротацию стратегий, поэтому
+ 		// попыток несколько и каждая короткая.
+@@ -78,7 +91,7 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
+ 	if only != "" {
+ 		// Пара, с которой WARP уже поднялся у другого туннеля этой программы.
+ 		logger.Info(warpOwner(stateFile)+": WARP пробуется на проверенном адресе", "пир", only, "маскировка", obfuscationLabel(obfs))
+-		if tn, err = tunnel.OpenWithFallbackEndpoints(ctx, opts, []string{only}, portWait, 1); err != nil {
++		if tn, err = tunnel.OpenWithFallbackEndpoints(ctx, opts, []string{only}, warpAttemptWait(portWait, only), 1); err != nil {
+ 			return nil, fmt.Errorf("проверенный адрес WARP не ответил: %w", err)
+ 		}
+ 	} else {
+diff --git a/cmd/evasion/meta_warp.go b/cmd/evasion/meta_warp.go
+index 130ef22..99f6004 100644
+--- a/cmd/evasion/meta_warp.go
++++ b/cmd/evasion/meta_warp.go
+@@ -29,8 +29,15 @@ const (
+ 	// Срок долгий намеренно: каждая смена сценария прокси заставляет браузер
+ 	// переоткрыть все соединения, и это бьёт по остальным сервисам. Группа
+ 	// уходит в туннель один раз и остаётся в нём, в том числе после перезапуска.
+-	metaHostTTL       = 12 * time.Hour
+-	metaTunnelRetry   = 3 * time.Minute
++	metaHostTTL = 12 * time.Hour
++	// После неудачного подъёма туннеля пауза растёт от 15 с до 3 мин: первый
++	// срыв чаще всего случайный, и ждать после него 3 минуты незачем.
++	metaTunnelRetry    = 15 * time.Second
++	metaTunnelRetryMax = 3 * time.Minute
++	// Пока через туннель идут домены, он проверяется сам: умерший туннель
++	// заменяется, не дожидаясь, пока в него упрутся соединения браузера.
++	metaHealthEvery   = 20 * time.Second
++	metaHealthWait    = 5 * time.Second
+ 	metaBrokenDials   = 3
+ 	metaWARPStateFile = "warp-meta.json" // своё устройство: общий ключ с голосом или игрой рвал бы оба туннеля
+ 	metaWARPProfile   = "warp-meta-profile"
+@@ -80,6 +87,7 @@ type metaReserve struct {
+ 	tunnel    metaDialer
+ 	opening   bool
+ 	retryAt   time.Time
++	retryWait time.Duration
+ 	broken    int
+ 	version   int
+ 	installed bool
+@@ -115,6 +123,7 @@ func newMetaReserve(ctx context.Context, dir string, domains []string, direct fu
+ 		return r.now().Before(r.until[d])
+ 	}
+ 	metaTunneledHook.Store(&tunneled)
++	go r.watch()
+ 	context.AfterFunc(ctx, func() {
+ 		metaStallHook.CompareAndSwap(&hook, nil)
+ 		metaTunneledHook.CompareAndSwap(&tunneled, nil)
+@@ -289,12 +298,18 @@ func (r *metaReserve) ensure() {
+ 			return
+ 		}
+ 		if err != nil {
+-			r.retryAt = r.now().Add(metaTunnelRetry)
++			if r.retryWait == 0 {
++				r.retryWait = metaTunnelRetry
++			} else {
++				r.retryWait = min(2*r.retryWait, metaTunnelRetryMax)
++			}
++			wait := r.retryWait
++			r.retryAt = r.now().Add(wait)
+ 			r.mu.Unlock()
+-			r.log.Warn("резерв Instagram: туннель WARP не поднялся, домены остаются на прямом пути", "err", err, "повтор_через", metaTunnelRetry.String())
++			r.log.Warn("резерв Instagram: туннель WARP не поднялся, домены остаются на прямом пути", "err", err, "повтор_через", wait.String())
+ 			return
+ 		}
+-		r.tunnel = tn
++		r.tunnel, r.retryWait = tn, 0
+ 		r.mu.Unlock()
+ 		r.log.Info("резерв Instagram: туннель WARP готов")
+ 	}()
+@@ -361,13 +376,73 @@ func (r *metaReserve) viaTunnel(ctx context.Context, tn metaDialer, network, add
+ 	if r.broken >= metaBrokenDials {
+ 		r.broken = 0
+ 		r.tunnel = nil
+-		r.retryAt = r.now().Add(time.Minute)
+-		go tn.Close()
++		r.retryAt = time.Time{}
++		go func() {
++			_ = tn.Close()
++			r.ensure()
++		}()
+ 		r.log.Warn("резерв Instagram: туннель перестал отвечать и будет поднят заново")
+ 	}
+ 	return nil, err
+ }
+ 
++// watch проверяет туннель резерва, пока движок работает.
++func (r *metaReserve) watch() {
++	tick := time.NewTicker(metaHealthEvery)
++	defer tick.Stop()
++	for {
++		select {
++		case <-r.ctx.Done():
++			return
++		case <-tick.C:
++			r.check()
++		}
++	}
++}
++
++// check заменяет туннель, через который идут домены группы, если он перестал
++// отвечать. Старый закрывается до подъёма нового: туннели одного устройства
++// WARP отбирают сессию друг у друга.
++func (r *metaReserve) check() {
++	if len(r.tunneled()) == 0 {
++		return
++	}
++	r.mu.Lock()
++	tn := r.tunnel
++	busy := tn == nil || r.closed || r.opening
++	r.mu.Unlock()
++	if busy || metaTunnelAlive(r.ctx, tn) || r.ctx.Err() != nil {
++		return
++	}
++	r.mu.Lock()
++	if r.tunnel != tn || r.closed || r.opening {
++		r.mu.Unlock()
++		return
++	}
++	r.tunnel, r.broken, r.retryAt = nil, 0, time.Time{}
++	r.mu.Unlock()
++	_ = tn.Close()
++	r.log.Warn("резерв Instagram: туннель WARP перестал отвечать, поднимаю новый")
++	r.ensure()
++}
++
++// metaTunnelAlive — через туннель открывается соединение (две попытки).
++func metaTunnelAlive(ctx context.Context, tn metaDialer) bool {
++	for range 2 {
++		pctx, cancel := context.WithTimeout(ctx, metaHealthWait)
++		conn, err := tn.DialContext(pctx, "tcp", warpProbeAddr)
++		cancel()
++		if err == nil {
++			_ = conn.Close()
++			return true
++		}
++		if ctx.Err() != nil {
++			return true
++		}
++	}
++	return false
++}
++
+ // publish прописывает сценарий в Windows или убирает его, когда доменов в
+ // резерве не осталось. Адрес каждый раз новый: по смене адреса браузер
+ // перечитывает список.
+diff --git a/cmd/evasion/meta_warp_test.go b/cmd/evasion/meta_warp_test.go
+index 623d603..59cce1a 100644
+--- a/cmd/evasion/meta_warp_test.go
++++ b/cmd/evasion/meta_warp_test.go
+@@ -34,12 +34,16 @@ type fakeMetaTunnel struct {
+ 	mu     sync.Mutex
+ 	dials  []string
+ 	closed bool
++	dead   bool
+ }
+ 
+ func (f *fakeMetaTunnel) DialContext(_ context.Context, _, addr string) (net.Conn, error) {
+ 	f.mu.Lock()
+ 	defer f.mu.Unlock()
+ 	f.dials = append(f.dials, addr)
++	if f.dead {
++		return nil, errors.New("туннель молчит")
++	}
+ 	a, b := net.Pipe()
+ 	_ = b.Close()
+ 	return a, nil
+@@ -233,3 +237,95 @@ func TestMetaReserveQuietsYouTubeFlaky(t *testing.T) {
+ 		t.Fatal("вне паузы плохой профиль не замечен")
+ 	}
+ }
++
++func (f *fakeMetaTunnel) isClosed() bool {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.closed
++}
++
++func metaTunnelIs(r *metaReserve, tn metaDialer) bool {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	return r.tunnel == tn
++}
++
++func routeMetaGroup(r *metaReserve, now time.Time, tn metaDialer) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	r.until["instagram.com"] = now.Add(time.Hour)
++	r.tunnel = tn
++}
++
++// Умерший туннель заменяется проверкой, а не после срывов в браузере.
++func TestMetaReserveCheckReplacesDeadTunnel(t *testing.T) {
++	fresh := &fakeMetaTunnel{}
++	r, now := newTestMeta(t, &fakePAC{}, fresh)
++	dead := &fakeMetaTunnel{dead: true}
++	routeMetaGroup(r, *now, dead)
++	r.check()
++	waitMeta(t, func() bool { return metaTunnelIs(r, fresh) })
++	if !dead.isClosed() {
++		t.Fatal("умерший туннель не закрыт")
++	}
++}
++
++func TestMetaReserveCheckKeepsLiveTunnel(t *testing.T) {
++	r, now := newTestMeta(t, &fakePAC{}, &fakeMetaTunnel{})
++	live := &fakeMetaTunnel{}
++	routeMetaGroup(r, *now, live)
++	r.check()
++	if !metaTunnelIs(r, live) || live.isClosed() {
++		t.Fatal("живой туннель заменён")
++	}
++}
++
++// Без доменов в резерве туннель не проверяется и не поднимается.
++func TestMetaReserveCheckIdleWithoutDomains(t *testing.T) {
++	r, _ := newTestMeta(t, &fakePAC{}, &fakeMetaTunnel{})
++	dead := &fakeMetaTunnel{dead: true}
++	r.mu.Lock()
++	r.tunnel = dead
++	r.mu.Unlock()
++	r.check()
++	if !metaTunnelIs(r, dead) {
++		t.Fatal("туннель тронут без доменов в резерве")
++	}
++}
++
++// После срывов соединений туннель поднимается заново сразу, без минутной паузы.
++func TestMetaReserveReopensRightAfterBrokenDials(t *testing.T) {
++	fresh := &fakeMetaTunnel{}
++	r, now := newTestMeta(t, &fakePAC{}, fresh)
++	dead := &fakeMetaTunnel{dead: true}
++	routeMetaGroup(r, *now, dead)
++	for range metaBrokenDials {
++		_, _ = r.Dial(context.Background(), "tcp", "instagram.com:443")
++	}
++	waitMeta(t, func() bool { return metaTunnelIs(r, fresh) })
++}
++
++// Пауза после неудачного подъёма растёт от короткой до предельной.
++func TestMetaReserveRetryBackoff(t *testing.T) {
++	r, now := newTestMeta(t, &fakePAC{}, nil)
++	r.open = func(context.Context) (metaDialer, error) { return nil, errors.New("не поднялся") }
++	var waits []time.Duration
++	for range 6 {
++		r.ensure()
++		waitMeta(t, func() bool {
++			r.mu.Lock()
++			defer r.mu.Unlock()
++			return !r.opening && r.retryAt.After(*now)
++		})
++		r.mu.Lock()
++		waits = append(waits, r.retryAt.Sub(*now))
++		*now = r.retryAt
++		r.mu.Unlock()
++	}
++	want := []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 3 * time.Minute, 3 * time.Minute}
++	for i := range want {
++		if waits[i] != want[i] {
++			t.Fatalf("паузы %v", waits)
++		}
++	}
++}
+diff --git a/cmd/evasion/warp_proven_test.go b/cmd/evasion/warp_proven_test.go
+index e27ee19..5d5e96b 100644
+--- a/cmd/evasion/warp_proven_test.go
++++ b/cmd/evasion/warp_proven_test.go
+@@ -79,3 +79,13 @@ func TestWARPProvenRejectsForeignStaleAndBrokenRecords(t *testing.T) {
+ 		t.Fatalf("годная запись не прочитана: %+v", v)
+ 	}
+ }
++
++// Проверенному адресу хватает времени на повтор рукопожатия WireGuard (5 с).
++func TestWARPAttemptWaitCoversHandshakeRetry(t *testing.T) {
++	if got := warpAttemptWait(warpPortWait, "162.159.192.1:1701"); got <= 5*time.Second {
++		t.Fatalf("проверенный адрес ждёт %v", got)
++	}
++	if got := warpAttemptWait(warpPortWait, ""); got != warpPortWait {
++		t.Fatalf("перебор портов ждёт %v", got)
++	}
++}
+-- 
+2.56.0
+
