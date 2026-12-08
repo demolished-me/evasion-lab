@@ -345,7 +345,7 @@ func runIntercept(opts interceptOptions) error {
 		}
 	}
 	if !opts.discordOff && !route.Tunnel && discordListen == "" {
-		dp, err := startDiscordWatchProxy(ctx, defaultDiscordTunnelListen, logger)
+		dp, err := startDiscordWatchProxy(ctx, defaultDiscordTunnelListen, metaReserveDomains(cfg.Groups, groupNames), logger)
 		if err != nil {
 			logger.Warn("локальный прокси Discord не поднят, клиент идёт без него", "err", err)
 		} else {
@@ -401,7 +401,11 @@ func runIntercept(opts interceptOptions) error {
 			logger.Info("ротация: смена стратегии после срыва", "группа", group, "sni", sni, "было", from, "стало", to)
 			// Срыв может быть не в стратегии, а в заблокированном адресе:
 			// запасные адреса перепроверяются сразу, а не по расписанию.
+			if metaTunneled(sni) {
+				return
+			}
 			nudgeTransportFallback(sni)
+			reportMetaStall(sni)
 		})
 	}
 
@@ -552,6 +556,7 @@ func runIntercept(opts interceptOptions) error {
 		OnStall: func(sni string, desynced bool) {
 			if desynced {
 				diag.stall(sni)
+				reportMetaStall(sni)
 			}
 		},
 		// Трекер SNI, хук QUIC-only и детектор дёрганья голоса — все слушают

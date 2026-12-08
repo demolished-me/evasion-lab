@@ -3,7 +3,7 @@ import { UpdateTile } from "../Update";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { ClipboardSetText } from "../../wailsjs/runtime/runtime";
 import {
-  api, type AppState, type CustomIPs, type DiagnosticItem, type DiagnosticTone, type ErrorReportsState, type GameFilterSettings, type GameFilterView,
+  api, type AppState, type CustomIPs, type DiagnosticItem, type DiagnosticTone, type ErrorReportsState, type GameFilterSettings, type GameFilterView, type GameProcess,
   type BrowserMusicView, type NetworkTuningView, type ReportTelegramState, type ProblemVerdict, type SpeedSample, type TargetGroup, type TelegramRoute, type TelegramState,
 } from "../api";
 import { loadOptions, savePreference, servicesOff, type ServiceId } from "../preferences";
@@ -332,6 +332,18 @@ export function GamesScreen({ onNavigate }: { onNavigate: (p: Page) => void }) {
     try { const path = await api.selectGameExecutable(); if (path && !settings.executables.some((p) => p.toLowerCase() === path.toLowerCase())) await persist({ executables: [...settings.executables, path] }, on); }
     catch (e) { setError(String(e)); }
   };
+  const [procs, setProcs] = useState<GameProcess[] | null>(null);
+  const [query, setQuery] = useState("");
+  const loadProcs = async () => {
+    try { setProcs(await api.listGameProcesses()); }
+    catch (e) { setProcs(null); setError(String(e)); }
+  };
+  const pick = async (path: string) => {
+    if (settings.executables.some((p) => p.toLowerCase() === path.toLowerCase())) return;
+    await persist({ executables: [...settings.executables, path] }, on);
+  };
+  const found = (procs ?? []).filter((p) => !settings.executables.some((e) => e.toLowerCase() === p.path.toLowerCase())
+    && (p.name + " " + p.path).toLowerCase().includes(query.trim().toLowerCase()));
   const shown = error || view?.error || "";
 
   return (
@@ -348,11 +360,18 @@ export function GamesScreen({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
       <Glass className="card">
         <header className="card-head"><span className="kicker">Выбранные игры</span></header>
-        {!anyGame && <Note icon="info">Добавьте .exe игры или лаунчера. Обход затронет и запущенные из него игры.</Note>}
+        {!anyGame && <Note icon="info">Запустите игру и выберите её из списка запущенных программ или укажите .exe. Обход затронет и запущенные из него игры.</Note>}
         {settings.executables.map((path) => (
           <Row key={path} title={fileName(path)} note={<span className="path">{path}</span>}><Button kind="ghost" icon="trash" aria-label={`Убрать ${fileName(path)}`} disabled={busy} onClick={() => void persist({ executables: settings.executables.filter((p) => p !== path) }, on)} /></Row>
         ))}
-        <div className="card__foot"><Button icon="plus" disabled={!view || busy || settings.executables.length >= 16} onClick={() => void add()}>Добавить игру</Button><small>Без браузеров, магазинов и системных программ</small></div>
+        <div className="card__foot"><Button icon="plus" disabled={!view || busy || settings.executables.length >= 16} onClick={() => void (procs ? setProcs(null) : loadProcs())}>{procs ? "Скрыть список" : "Выбрать из запущенных"}</Button><Button kind="ghost" icon="plus" disabled={!view || busy || settings.executables.length >= 16} onClick={() => void add()}>Указать файл</Button><small>Без браузеров, магазинов и системных программ</small></div>
+        {procs && <div className="procs">
+          <div className="procs__bar"><input className="procs__search" type="search" autoFocus placeholder="Поиск по имени, например albion" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Поиск запущенной программы" /><Button kind="ghost" onClick={() => void loadProcs()}>Обновить</Button></div>
+          <div className="procs__list">
+            {found.map((p) => <button type="button" key={p.path} className="procs__item" disabled={busy || settings.executables.length >= 16} onClick={() => void pick(p.path)}><strong>{p.name}</strong><span className="path">{p.path}</span></button>)}
+            {found.length === 0 && <small className="procs__empty">{procs.length === 0 ? "Запущенных программ не найдено. Запустите игру и нажмите «Обновить»." : "Ничего не найдено. Запустите игру и нажмите «Обновить»."}</small>}
+          </div>
+        </div>}
       </Glass>
 
       <Glass className="card">

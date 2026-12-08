@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -102,21 +103,66 @@ func (s GameFilterSettings) validate() error {
 		return errors.New("можно добавить не более 16 файлов игр")
 	}
 	for _, path := range s.Executables {
-		if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {
-			return errors.New("выберите полный путь к .exe игры")
-		}
-		switch strings.ToLower(filepath.Base(path)) {
-		case "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "epicwebhelper.exe", "beservice.exe", "beservice_x64.exe", "easyanticheat.exe", "easyanticheat_eos.exe", "svchost.exe", "lsass.exe", "services.exe", "wininit.exe", "winlogon.exe", "csrss.exe", "explorer.exe", "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "browser.exe", "msedgewebview2.exe", "discord.exe", "telegram.exe", "evasion.exe", "evasionv2.exe":
-			return errors.New("выберите игру, а не системную программу или браузер")
-		}
-		if strings.Contains(strings.ToLower(filepath.Clean(path)), "\\windows\\") {
-			return errors.New("системные программы нельзя добавить как игру")
+		if err := gameExecutableOK(path); err != nil {
+			return err
 		}
 	}
 	if s.Mode != "off" && len(s.Executables) == 0 {
 		return errors.New("выберите хотя бы одну игру")
 	}
 	return nil
+}
+
+// gameExecutableOK — можно ли добавить файл как игру: полный путь к .exe, не
+// системная программа, не браузер и не магазин.
+func gameExecutableOK(path string) error {
+	if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return errors.New("выберите полный путь к .exe игры")
+	}
+	switch strings.ToLower(filepath.Base(path)) {
+	case "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "epicwebhelper.exe", "beservice.exe", "beservice_x64.exe", "easyanticheat.exe", "easyanticheat_eos.exe", "svchost.exe", "lsass.exe", "services.exe", "wininit.exe", "winlogon.exe", "csrss.exe", "explorer.exe", "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "browser.exe", "msedgewebview2.exe", "discord.exe", "telegram.exe", "evasion.exe", "evasionv2.exe":
+		return errors.New("выберите игру, а не системную программу или браузер")
+	}
+	if strings.Contains(strings.ToLower(filepath.Clean(path)), "\\windows\\") {
+		return errors.New("системные программы нельзя добавить как игру")
+	}
+	return nil
+}
+
+// GameProcess — запущенная программа, которую можно добавить как игру.
+type GameProcess struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// ListGameProcesses — запущенные программы для выбора игры без поиска файла.
+// Системные программы, браузеры и магазины в список не попадают.
+func (a *App) ListGameProcesses() ([]GameProcess, error) {
+	paths, err := runningProcessPaths()
+	if err != nil {
+		return nil, err
+	}
+	return gameProcessList(paths), nil
+}
+
+func gameProcessList(paths []string) []GameProcess {
+	seen := map[string]bool{}
+	out := []GameProcess{}
+	for _, path := range paths {
+		key := strings.ToLower(path)
+		if seen[key] || gameExecutableOK(path) != nil {
+			continue
+		}
+		seen[key] = true
+		out = append(out, GameProcess{Name: winBase(path), Path: path})
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
+}
+
+// winBase — имя файла из пути Windows (работает и в тестах на другой ОС).
+func winBase(path string) string {
+	return path[strings.LastIndexAny(path, `\/`)+1:]
 }
 func readGameSettings(base string) (GameFilterSettings, error) {
 	s := defaultGameSettings()

@@ -54,3 +54,36 @@ func TestProblemReportHasVerdictsAndJournal(t *testing.T) {
 		}
 	}
 }
+
+func TestYouTubeVerdictTrustsLiveTraffic(t *testing.T) {
+	health := YouTubeHealthView{Running: true, Fresh: true, Phase: "unavailable", MediaObserved: true, Checks: []YouTubeCheck{{Target: "media_transport", OK: false}}}
+	find := func(logs []LogLine) ProblemVerdict {
+		for _, v := range buildProblemVerdicts(true, nil, nil, health, logs) {
+			if v.ID == "youtube" {
+				return v
+			}
+		}
+		t.Fatal("нет вердикта YouTube")
+		return ProblemVerdict{}
+	}
+	live := []LogLine{{Msg: "диагностика соединений", Attrs: "сводка=Discord: подключений 100, удачно 85; YouTube: подключений 185, удачно 148, без ответа 10; YouTube видео: подключений 87, удачно 44, без ответа 19"}}
+	if v := find(live); v.Status != "ok" {
+		t.Fatalf("видео идёт, а вердикт %+v", v)
+	}
+	dead := []LogLine{{Msg: "диагностика соединений", Attrs: "сводка=YouTube видео: подключений 40, удачно 2, без ответа 38"}}
+	if v := find(dead); v.Status != "fail" {
+		t.Fatalf("видео не идёт, а вердикт %+v", v)
+	}
+	if v := find(nil); v.Status != "fail" {
+		t.Fatalf("без сводки вердикт %+v", v)
+	}
+}
+
+func TestTelegramVerdictAppOverWeb(t *testing.T) {
+	services := []ServiceDiagnostic{{ID: "telegram", Status: "ok"}, {ID: "telegram-web", Status: "fail", Summary: "Сервис не ответил на этапе «TCP»"}}
+	for _, v := range buildProblemVerdicts(true, nil, services, YouTubeHealthView{}, nil) {
+		if v.ID == "telegram" && v.Status != "ok" {
+			t.Fatalf("приложение работает, а вердикт %+v", v)
+		}
+	}
+}

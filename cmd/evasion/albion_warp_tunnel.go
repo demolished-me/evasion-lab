@@ -39,7 +39,7 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
 	path := filepath.Join(dir, stateFile)
 	acc, err := loadWARPAccount(path)
 	if err != nil {
-		logger.Info("маршрут Albion: WARP регистрация устройства")
+		logger.Info(warpOwner(stateFile)+": WARP регистрация устройства")
 		// Провайдер может резать сам узел регистрации по имени. Он входит в
 		// радиус обхода, и каждый срыв сдвигает ротацию стратегий, поэтому
 		// попыток несколько и каждая короткая.
@@ -52,7 +52,7 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
 			if err == nil || ctx.Err() != nil {
 				break
 			}
-			logger.Info("маршрут Albion: WARP регистрация не прошла, повтор на другой стратегии", "попытка", attempt, "err", err)
+			logger.Info(warpOwner(stateFile)+": WARP регистрация не прошла, повтор на другой стратегии", "попытка", attempt, "err", err)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errWARPRegister, err)
@@ -65,7 +65,7 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
 	quiet := slog.New(slog.DiscardHandler)
 	opts := tunnel.Options{Account: acc, Logger: quiet, Obfuscation: obfs, VerifyUDP: verifyUDP}
 	ports := warpPorts(acc.PeerEndpoint)
-	logger.Info("маршрут Albion: перебор портов WARP", "портов", len(ports), "параллельно", max(1, parallelBatch), "пир", acc.PeerEndpoint)
+	logger.Info(warpOwner(stateFile)+": перебор портов WARP", "портов", len(ports), "параллельно", max(1, parallelBatch), "пир", acc.PeerEndpoint)
 	tn, err := tunnel.OpenWithFallbackParallel(ctx, opts, ports, portWait, parallelBatch)
 	if err != nil {
 		return nil, fmt.Errorf("провайдер не пропускает WARP ни на одном порту: %w", err)
@@ -82,10 +82,10 @@ func openWARPTunnelFile(ctx context.Context, dir, stateFile string, portWait tim
 	if endpoint := tn.Endpoint(); endpoint != "" && endpoint != acc.PeerEndpoint {
 		acc.PeerEndpoint = endpoint
 		if err := saveWARPAccount(path, acc); err != nil {
-			logger.Warn("маршрут Albion: WARP рабочий порт не сохранён", "err", err)
+			logger.Warn(warpOwner(stateFile)+": WARP рабочий порт не сохранён", "err", err)
 		}
 	}
-	logger.Info("маршрут Albion: WARP туннель готов", "пир", tn.Endpoint(), "маскировка", obfuscationLabel(obfs), "подъём_мс", time.Since(started).Milliseconds())
+	logger.Info(warpOwner(stateFile)+": WARP туннель готов", "пир", tn.Endpoint(), "маскировка", obfuscationLabel(obfs), "подъём_мс", time.Since(started).Milliseconds())
 	return tn, nil
 }
 
@@ -157,4 +157,15 @@ func saveWARPAccount(path string, acc *warp.Account) error {
 		return fmt.Errorf("сохранение устройства WARP: %w", err)
 	}
 	return nil
+}
+
+// warpOwner — чей это туннель, для подписи в журнале.
+func warpOwner(stateFile string) string {
+	switch stateFile {
+	case discordVoiceWARPStateFile, discordVoiceWARPSpareFile:
+		return "голос Discord"
+	case metaWARPStateFile:
+		return "резерв Instagram"
+	}
+	return "маршрут Albion"
 }

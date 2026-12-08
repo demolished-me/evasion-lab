@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fitting-1c/evasion/internal/config"
@@ -88,6 +89,13 @@ const (
 	// проверке; заведомо больше порога, после которого ТСПУ замораживает поток.
 	youtubePageBytes = 64 << 10
 )
+
+// youtubeFlakyQuiet — до какого времени (unix) повторы рукопожатий браузера не
+// считаются признаком плохого профиля: после смены настроек прокси Windows
+// браузер переоткрывает все соединения разом.
+var youtubeFlakyQuiet atomic.Int64
+
+const youtubeFlakyQuietFor = 45 * time.Second
 
 // youtubeProbeTLS — подмена настроек TLS проверки в тестах.
 var youtubeProbeTLS func(*tls.Config)
@@ -227,6 +235,10 @@ func (p *youtubeMux) noteRetransmit() { p.mu.Lock(); p.liveRetx++; p.mu.Unlock()
 func (p *youtubeMux) flaky() (hellos, retx int, bad bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if time.Now().Unix() < youtubeFlakyQuiet.Load() {
+		p.liveHellos, p.liveRetx = 0, 0
+		return 0, 0, false
+	}
 	hellos, retx = p.liveHellos, p.liveRetx
 	if hellos < youtubeFlakyMinHellos {
 		return hellos, retx, false

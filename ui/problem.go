@@ -75,14 +75,53 @@ func buildProblemVerdicts(running bool, off []string, services []ServiceDiagnost
 	s, t = voiceVerdict(running, disabled["voice-warp"], logs)
 	out = add(out, "discord-voice", "Голос Discord", "discord", s, t)
 	s, t = youtubeVerdict(running, youtube)
+	// Автопроверка открывает свои соединения, и они срываются чаще, чем у
+	// браузера, который повторяет попытки сам. Если по журналу видео у
+	// браузера реально идёт, сбой автопроверки не значит, что YouTube лежит.
+	if s == "fail" || (s == "unknown" && running) {
+		if total, good := connSummary(logs, "YouTube видео"); good > 0 && good*3 >= total {
+			s, t = "ok", fmt.Sprintf("Видео идёт (%d из %d соединений удачны). Часть соединений срывается, браузер повторяет их сам", good, total)
+		}
+	}
 	out = add(out, "youtube", "YouTube", "youtube", s, t)
 	s, t = probe("instagram-web")
 	out = add(out, "instagram", "Instagram", "instagram", s, t)
 	s, t = probe("threads-web")
 	out = add(out, "threads", "Threads", "instagram", s, t)
-	s, t = probe("telegram", "telegram-web")
+	s, t = probe("telegram")
+	// Сайт web.telegram.org Evasion не обходит: его сбой не должен перекрывать
+	// работающее приложение.
+	if ws, _ := probe("telegram-web"); s == "ok" && ws == "fail" {
+		t = "Приложение отвечает. Сайт web.telegram.org не открывается, Evasion его не обходит"
+	} else if s == "unknown" {
+		s, t = ws, "Сайт: "+t
+		if ws == "ok" {
+			t = "Сайт отвечает"
+		} else if ws == "fail" {
+			_, t = probe("telegram-web")
+		}
+	}
 	out = add(out, "telegram", "Telegram", "", s, t)
 	return out
+}
+
+// connSummary читает из последней сводки соединений в журнале счётчики
+// сервиса: сколько соединений было и сколько из них получили ответ.
+func connSummary(logs []LogLine, service string) (total, good int) {
+	for i := len(logs) - 1; i >= 0; i-- {
+		if logs[i].Msg != "диагностика соединений" {
+			continue
+		}
+		_, rest, ok := strings.Cut(logs[i].Attrs, service+": подключений ")
+		if !ok {
+			return 0, 0
+		}
+		if _, err := fmt.Sscanf(rest, "%d, удачно %d", &total, &good); err != nil {
+			return 0, 0
+		}
+		return total, good
+	}
+	return 0, 0
 }
 
 func youtubeVerdict(running bool, h YouTubeHealthView) (string, string) {

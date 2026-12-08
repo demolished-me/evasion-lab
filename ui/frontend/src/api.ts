@@ -2,7 +2,7 @@
 // Экраны зовут эти функции, а не демо-данные. Биндинги генерирует Wails при
 // сборке (wails build / wails generate module) — файлы лежат в .gitignore.
 import {
-  StopGameFilter, GetGameFilter, SetGameFilter, ApplyGameFilter, SelectGameExecutable,
+  StopGameFilter, GetGameFilter, SetGameFilter, ApplyGameFilter, SelectGameExecutable, ListGameProcesses,
   GetNetworkTuning, SetNetworkTuningSettings, RunYouTubeTuning, CancelYouTubeTuning,
 	ExitApplication, Uninstall,
 	SetTrayPreferences,
@@ -228,6 +228,7 @@ export const api = {
  setGameFilter: (settings: GameFilterSettings): Promise<void> => SetGameFilter(settings),
  applyGameFilter: (opts: StartOptions): Promise<void> => ApplyGameFilter(opts),
  selectGameExecutable: (): Promise<string> => SelectGameExecutable(),
+ listGameProcesses: (): Promise<GameProcess[]> => ListGameProcesses().then((v) => (v ?? []) as GameProcess[]),
   getNetworkTuning: (opts: StartOptions): Promise<NetworkTuningView> => GetNetworkTuning(opts).then((v) => normTuning(v as NetworkTuningView)),
   setNetworkTuningSettings: (youtube: boolean, telegram: boolean): Promise<void> => SetNetworkTuningSettings(youtube, telegram),
   runYouTubeTuning: (opts: StartOptions): Promise<void> => RunYouTubeTuning(opts),
@@ -303,3 +304,5 @@ export const phaseTone: Record<EnginePhase, DiagnosticTone> = {
   stopping: "accent",
   failed: "warning",
 };
+
+export interface GameProcess { name: string; path: string }
