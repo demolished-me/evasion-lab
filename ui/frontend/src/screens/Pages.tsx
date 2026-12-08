@@ -3,8 +3,8 @@ import { UpdateTile } from "../Update";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { ClipboardSetText } from "../../wailsjs/runtime/runtime";
 import {
-  api, type AppState, type CustomIPs, type DiagnosticItem, type DiagnosticTone, type DoctorCheck, type ErrorReportsState, type GameFilterSettings, type GameFilterView,
-  type BrowserMusicView, type NetworkTuningView, type ReportTelegramState, type ServiceDiagnostic, type SpeedSample, type TargetGroup, type TelegramRoute, type TelegramState,
+  api, type AppState, type CustomIPs, type DiagnosticItem, type DiagnosticTone, type ErrorReportsState, type GameFilterSettings, type GameFilterView,
+  type BrowserMusicView, type NetworkTuningView, type ReportTelegramState, type ProblemVerdict, type SpeedSample, type TargetGroup, type TelegramRoute, type TelegramState,
 } from "../api";
 import { loadOptions, savePreference, servicesOff, type ServiceId } from "../preferences";
 import { gameConnectionNote, gameStatus } from "../gameStatus";
@@ -474,27 +474,41 @@ export function TelegramScreen({ state, onRefresh }: { state?: TelegramState; on
 }
 
 /* ═════════════ Диагностика ═════════════ */
-const serviceNames = [["telegram", "Telegram · приложение"], ["telegram-web", "Telegram · сайт"], ["discord-api", "Discord · приложение"], ["discord-gateway", "Discord · соединение"], ["instagram-web", "Instagram · сайт"], ["threads-web", "Threads · сайт"]];
-const stageNames: Record<string, string> = { route: "Маршрут", proxy: "Прокси", dns: "DNS", tcp: "TCP", tls: "TLS", https: "HTTPS", gateway: "WebSocket", mtproto: "MTProto" };
-const doctorTone = (s: string): DiagnosticTone => (s === "ok" ? "success" : s === "warn" || s === "fail" ? "warning" : "neutral");
+
+const verdictBadge: Record<string, [Tone, string]> = { ok: ["success", "Работает"], fail: ["warning", "Сбой"], unknown: ["neutral", "Не проверено"], off: ["neutral", "Выключен"] };
 
 export function DiagnosticsScreen({ state }: { state: AppState | null }) {
   const logs = useMemo(() => connectionLogs(state), [state]);
   const hello = state?.engine.phase === "running" ? state.engine.hello : undefined;
   const [items, setItems] = useState<DiagnosticItem[]>([]);
   const [open, setOpen] = useState<string | null>(null);
-  const [checks, setChecks] = useState<DoctorCheck[] | null>(null);
-  const [services, setServices] = useState<ServiceDiagnostic[]>([]);
-  const [busy, setBusy] = useState<"" | "services" | "doctor" | "export" | "send">("");
+  const [verdicts, setVerdicts] = useState<ProblemVerdict[] | null>(null);
+  const [busy, setBusy] = useState<"" | "check" | "save" | "copy" | "send">("");
   const [notice, setNotice] = useState("");
   const [canSend, setCanSend] = useState(false);
-  const load = async () => { try { setItems(await api.getDiagnostics()); setServices((await api.getServiceDiagnostics()) || []); } catch (e) { setNotice(String(e)); } };
+  const load = async () => { try { setItems(await api.getDiagnostics()); } catch (e) { setNotice(String(e)); } };
   useEffect(() => { void load(); void api.getErrorReports().then((r) => setCanSend(r.available)).catch(() => {}); }, []);
-  const run = async (kind: "services" | "doctor" | "export" | "send", fn: () => Promise<void>) => { setBusy(kind); setNotice(""); try { await fn(); } catch (e) { setNotice(String(e)); } finally { setBusy(""); } };
+  const run = async (kind: "check" | "save" | "copy" | "send", fn: () => Promise<void>) => { setBusy(kind); setNotice(""); try { await fn(); } catch (e) { setNotice(String(e)); } finally { setBusy(""); } };
+  const failed = verdicts?.filter((v) => v.status === "fail").length ?? 0;
   return (
     <div className="page-body">
       <PageHead title="Проверка связи"
-        action={<Button kind="solid" icon="pulse" disabled={busy !== ""} onClick={() => void run("services", async () => { setServices(await api.runServiceDiagnostics()); await load(); })}>{busy === "services" ? "Проверяем…" : "Проверить связь"}</Button>} />
+        action={<Button kind="solid" icon="pulse" disabled={busy !== ""} onClick={() => void run("check", async () => { setVerdicts(await api.runProblemCheck()); await load(); })}>{busy === "check" ? "Проверяем…" : "Не работает"}</Button>} />
+      <Glass className="card verdicts" aria-busy={busy === "check"}>
+        <header className="card-head"><span className="kicker">Сервисы</span>{verdicts && <Badge tone={failed ? "warning" : "success"}>{failed ? `Сбоев: ${failed}` : "Сбоев нет"}</Badge>}</header>
+        {!verdicts && <p className="empty">{busy === "check" ? "Проверяем связь, обычно до 16 секунд" : "Нажмите «Не работает»: Evasion проверит каждый сервис и соберёт отчёт"}</p>}
+        {verdicts?.map((v, i) => {
+          const [tone, label] = verdictBadge[v.status] ?? verdictBadge.unknown;
+          return <div className="verdict" key={v.id} style={{ animationDelay: `${i * 50}ms` }}><strong>{v.name}</strong><span>{v.text}</span><Badge tone={busy === "check" ? "accent" : tone} pulse={busy === "check"}>{busy === "check" ? "Проверяем" : label}</Badge></div>;
+        })}
+        {verdicts && <div className="verdicts__foot">
+          <small>Отчёт: итоги, состояние приложения и журнал. В нём есть адреса серверов.</small>
+          <Button icon="download" disabled={busy !== ""} onClick={() => void run("save", async () => { const path = await api.saveProblemReport(); if (path) setNotice(`Отчёт сохранён: ${fileName(path)}`); })}>{busy === "save" ? "Сохраняем…" : "Сохранить отчёт"}</Button>
+          <Button kind="ghost" disabled={busy !== ""} onClick={() => void run("copy", async () => { await api.copyProblemReport(); setNotice("Отчёт скопирован в буфер обмена"); })}>Скопировать</Button>
+          {canSend && <Button kind="ghost" icon="up" data-tip="Отправить разработчику отчёт с журналом и результатами проверок" disabled={busy !== ""} onClick={() => void run("send", async () => { await api.sendErrorReport(); setNotice("Отчёт отправлен"); })}>Отправить</Button>}
+        </div>}
+      </Glass>
+      {notice && <Note icon="info">{notice}</Note>}
       <Disclosure icon="pulse" title="Журнал подключения" note={logs.length ? `Событий: ${logs.length}` : undefined}>
         {hello && (
           <div className="hello">
@@ -507,31 +521,8 @@ export function DiagnosticsScreen({ state }: { state: AppState | null }) {
         {hello?.reasons && <Note>Причины пропусков: {hello.reasons}</Note>}
         <Feed logs={logs} onSave={api.saveLogReport} onCopy={api.copyLogReport} />
       </Disclosure>
-      <div className="grid2" aria-busy={busy === "services"}>
-        {serviceNames.map(([id, name]) => {
-          const r = services.find((s) => s.id === id);
-          const tone: Tone = busy === "services" ? "accent" : r?.status === "ok" ? "success" : r?.status === "fail" ? "warning" : "neutral";
-          return (
-            <Glass as="article" className={`card probe probe--${tone}`} key={id}>
-              <header className="card-head"><strong>{name}</strong><Badge tone={tone} pulse={busy === "services"}>{busy === "services" ? "Проверяем" : r?.status === "ok" ? "Доступен" : r ? "Нужна проверка" : "Не проверен"}</Badge></header>
-              <p className="probe__sum">{r?.summary || "Нажмите «Проверить связь»"}</p>
-              <div className="stages">{(r?.steps || []).map((s) => <span className={`chip chip--${s.status}`} key={s.id}><i />{stageNames[s.id] || s.id}<small>{s.status === "ok" ? `${s.ms} мс` : "сбой"}</small></span>)}</div>
-              {r?.advice && <Note>{r.advice}</Note>}
-              {r?.checkedAt && <time dateTime={r.checkedAt}>Проверено в {new Date(r.checkedAt).toLocaleTimeString("ru")}</time>}
-            </Glass>
-          );
-        })}
-      </div>
-      {busy === "services" && <Note icon="info">Проверяем связь — обычно до 16 секунд</Note>}
-      {notice && <Note icon="info">{notice}</Note>}
-      <Glass className="guard">
-        <span className="guard__mark"><Icon name="shield" size={20} /></span>
-        <div><strong>Отчёт</strong><p>Экспорт: результаты и счётчики, без ключей, прокси-ссылок, конфигов, журналов и личных путей.</p></div>
-        <Button icon="download" disabled={busy !== ""} onClick={() => void run("export", async () => { const path = await api.exportDiagnosticReport(); if (path) { setNotice(`Отчёт сохранён: ${fileName(path)}`); await load(); } })}>{busy === "export" ? "Сохраняем…" : "Сохранить JSON"}</Button>
-        {canSend && <Button icon="up" data-tip="Отправить разработчику отчёт с журналом и результатами проверок" disabled={busy !== ""} onClick={() => void run("send", async () => { await api.sendErrorReport(); setNotice("Отчёт отправлен"); })}>{busy === "send" ? "Отправляем…" : "Отправить отчёт"}</Button>}
-      </Glass>
       <Glass className="card">
-        <header className="card-head"><span className="kicker">Состояние приложения</span><Button kind="ghost" icon="pulse" disabled={busy !== ""} onClick={() => void run("doctor", async () => setChecks(await api.runDoctor()))}>{busy === "doctor" ? "Проверяем…" : "Проверить"}</Button></header>
+        <header className="card-head"><span className="kicker">Состояние приложения</span></header>
         {items.map((item) => (
           <div className={`diag${open === item.name ? " diag--open" : ""}`} key={item.name}>
             <button type="button" aria-expanded={open === item.name} onClick={() => setOpen(open === item.name ? null : item.name)}><span>{item.name}</span><Badge tone={item.tone}>{item.status}</Badge><Icon name="chevron" size={14} className="diag__chev" /></button>
@@ -540,17 +531,12 @@ export function DiagnosticsScreen({ state }: { state: AppState | null }) {
         ))}
         {!items.length && <p className="empty">Загрузка…</p>}
       </Glass>
-      {checks && <Glass className="card">
-        <header className="card-head"><span className="kicker">Результаты проверки</span></header>
-        {checks.length === 0 && <p className="empty">Нет результатов</p>}
-        {checks.map((c) => <Row key={c.id} title={<span className="mono">{c.id}</span>} note={c.reason}><Badge tone={doctorTone(c.status)}>{c.status}</Badge></Row>)}
-      </Glass>}
     </div>
   );
 }
 
 /* ═════════════ Настройки ═════════════ */
-const ytProfiles: Record<string, string> = { current: "Базовый способ", "media-sld": "Защита видеоподключений", "split-sld": "Разделение домена", "fake-sld": "Защита домена", split: "Разделение соединения", "split-forward": "Совместимый способ", overlap: "Альтернативный способ", "fake-forward": "Совместимая защита", "fake-split": "Дополнительная защита", "fake-overlap": "Альтернативная защита" };
+const ytProfiles: Record<string, string> = { current: "Базовый способ", "media-sld": "Защита видеоподключений", "split-sld": "Разделение домена", "badsum-split": "Ложная контрольная сумма", "fake-sld": "Защита домена", split: "Разделение соединения", "split-forward": "Совместимый способ", overlap: "Альтернативный способ", "fake-forward": "Совместимая защита", "fake-split": "Дополнительная защита", "fake-overlap": "Альтернативная защита" };
 const ytPhases: Record<string, string> = { waiting: "Готовимся к проверке", awaiting_media: "Откройте видео для проверки", stopped: "Включите обход", disabled: "YouTube исключён из обхода", checking: "Проверяем соединение", healthy: "Проверенные адреса доступны", degraded: "Перепроверяем сбой", recovering: "Подбираем подключение", recovered: "Подключение восстановлено", network_down: "Проверьте интернет", dns_error: "Адрес не найден — проверим снова", unavailable: "Нет подключения — попробуем снова" };
 const ytTargets: Record<string, string> = { site: "Сайт", image: "Превью", media_transport: "Видео" };
 const ytStages: Record<string, string> = { dns: "ошибка DNS", tcp: "нет соединения", tls: "не отвечает HTTPS", http: "нет ответа" };

@@ -6,7 +6,7 @@ import {
   GetNetworkTuning, SetNetworkTuningSettings, RunYouTubeTuning, CancelYouTubeTuning,
 	ExitApplication,
 	SetTrayPreferences,
-	GetServiceDiagnostics, RunServiceDiagnostics, GetTelegramRoutes, CheckTelegramRoutes, ExportDiagnosticReport, SaveLogReport, CopyLogReport,
+	GetServiceDiagnostics, RunServiceDiagnostics, GetTelegramRoutes, CheckTelegramRoutes, RunProblemCheck, SaveProblemReport, CopyProblemReport, SaveLogReport, CopyLogReport,
   GetErrorReports, SetErrorReports, SendErrorReport, GetReportTelegram, StartReportTelegram, PollReportTelegram, UnlinkReportTelegram,
   GetDiagnostics,
   GetAutoStart,
@@ -161,6 +161,7 @@ export type TargetGroup = {
 export type DiagnosticTone = "success" | "warning" | "neutral" | "accent";
 export type DiagnosticItem = { name: string; status: string; tone: DiagnosticTone; detail: string };
 
+export type ProblemVerdict = { id: string; name: string; status: "ok" | "fail" | "unknown" | "off"; text: string };
 export type DoctorCheck = { id: string; status: string; reason: string };
 
 export type SpeedSample = { at: string; up: number; down: number };
@@ -237,7 +238,9 @@ export const api = {
 	runServiceDiagnostics: (): Promise<ServiceDiagnostic[]> => RunServiceDiagnostics().then((v) => normServices(v as ServiceDiagnostic[])),
 	getTelegramRoutes: (): Promise<TelegramRoute[]> => GetTelegramRoutes().then((v) => arr(v as TelegramRoute[])),
 	checkTelegramRoutes: (): Promise<TelegramRoute[]> => CheckTelegramRoutes().then((v) => arr(v as TelegramRoute[])),
-	exportDiagnosticReport: (): Promise<string> => ExportDiagnosticReport(),
+	runProblemCheck: (): Promise<ProblemVerdict[]> => (RunProblemCheck() as Promise<ProblemVerdict[]>).then(arr),
+	saveProblemReport: (): Promise<string> => SaveProblemReport(),
+	copyProblemReport: (): Promise<void> => CopyProblemReport(),
 	saveLogReport: (): Promise<string> => SaveLogReport(),
 	copyLogReport: (): Promise<string> => CopyLogReport().then((n) => `Скопировано событий: ${n}`),
   getErrorReports: (): Promise<ErrorReportsState> => GetErrorReports() as Promise<ErrorReportsState>,
