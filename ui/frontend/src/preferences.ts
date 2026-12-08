@@ -23,7 +23,7 @@ export function loadOptions(): StartOptions {
     const value = JSON.parse(readPreference("evasion-connection-options") || "null");
     return {
       voice: ["off", "ttl", "badsum", "ttl-quic", "badsum-quic"].includes(value?.voice) ? value.voice : defaultOptions.voice,
-      quic: ["off", "block", "desync"].includes(value?.quic) ? value.quic : defaultOptions.quic,
+      quic: ["off", "block", "desync", "fake"].includes(value?.quic) ? value.quic : defaultOptions.quic,
       observe: typeof value?.observe === "boolean" ? value.observe : defaultOptions.observe,
       restartDiscord: typeof value?.restartDiscord === "boolean" ? value.restartDiscord : defaultOptions.restartDiscord,
       boost: typeof value?.boost === "boolean" ? value.boost : defaultOptions.boost,

@@ -19,6 +19,7 @@ const quicOptions: { id: string; label: string; hint: string }[] = [
   { id: "off", label: "Не менять", hint: "Обычный выбор" },
   { id: "block", label: "Блокировать", hint: "Перевести браузер на TCP" },
   { id: "desync", label: "Десинк", hint: "Экспериментально" },
+  { id: "fake", label: "Подделка", hint: "YouTube по QUIC, остальное на TCP" },
 ];
 const telegramModes: { id: TelegramMode; label: string; hint: string }[] = [
   { id: "ask", label: "Спрашивать", hint: "Уточнять при каждом включении" },

@@ -1123,6 +1123,9 @@ func prepareYouTubeAuto(cfg *config.Config, domains *config.DomainSet, groups []
 		}
 	}
 	mode := config.QUICBlock
+	if cfg.QUICMode == config.QUICFake {
+		mode = config.QUICFake
+	}
 	cfg.YouTubeQUICMode = &mode
 	if next, e := cfg.DomainSet(groups); e == nil {
 		return next, true

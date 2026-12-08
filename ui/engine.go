@@ -54,7 +54,7 @@ type StartOptions struct {
 
 var (
 	allowedVoice = map[string]bool{"off": true, "ttl": true, "badsum": true, "ttl-quic": true, "badsum-quic": true}
-	allowedQuic  = map[string]bool{"off": true, "block": true, "desync": true}
+	allowedQuic  = map[string]bool{"off": true, "block": true, "desync": true, "fake": true}
 	allowedOff   = map[string]bool{"discord": true, "youtube": true, "instagram": true, "voice-warp": true}
 )
 
