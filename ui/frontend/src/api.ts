@@ -4,7 +4,7 @@
 import {
   StopGameFilter, GetGameFilter, SetGameFilter, ApplyGameFilter, SelectGameExecutable,
   GetNetworkTuning, SetNetworkTuningSettings, RunYouTubeTuning, CancelYouTubeTuning,
-	ExitApplication,
+	ExitApplication, Uninstall,
 	SetTrayPreferences,
 	GetServiceDiagnostics, RunServiceDiagnostics, GetTelegramRoutes, CheckTelegramRoutes, RunProblemCheck, SaveProblemReport, CopyProblemReport, SaveLogReport, CopyLogReport,
   GetErrorReports, SetErrorReports, SendErrorReport, GetReportTelegram, StartReportTelegram, PollReportTelegram, UnlinkReportTelegram,
@@ -275,6 +275,7 @@ export const api = {
   restartDiscord: (): Promise<string> => RestartDiscord(),
   minimiseToTray: (): Promise<void> => MinimiseToTray(),
   openDataFolder: (): Promise<string> => OpenDataFolder(),
+  uninstall: (): Promise<void> => Uninstall(),
   getYandexMusic: (): Promise<YandexMusicView> => (GetYandexMusic() as Promise<unknown> as Promise<YandexMusicView>).then(normYM),
   getBrowserMusic: (): Promise<BrowserMusicView> => GetBrowserMusic(),
   setBrowserMusicEnabled: (on: boolean): Promise<void> => SetBrowserMusicEnabled(on),

@@ -14,7 +14,7 @@ import { telegramBadge } from "../telegramBadge";
 import { connectionLogs } from "../logFlow";
 import { DisconnectJournalPanel } from "../components/TelegramInsights";
 import { usePoll } from "../hooks";
-import { Badge, BrandLogo, Button, Collapse, Disclosure, Feed, Glass, Icon, Note, PageHead, Row, Segmented, Ticker, Toggle, fileName, traffic, type Tone } from "../ui";
+import { Badge, BrandLogo, Button, Collapse, Dialog, Disclosure, Feed, Glass, Icon, Note, PageHead, Row, Segmented, Ticker, Toggle, fileName, traffic, type Tone } from "../ui";
 import type { Page, Theme } from "../types";
 
 // Автозапуск есть только в Windows-версии.
@@ -596,6 +596,7 @@ export function SettingsScreen({ motion, startup, onMotion, onStartup, baseDir, 
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [reports, setReports] = useState<ErrorReportsState | null>(null);
+  const [removing, setRemoving] = useState(false);
   useEffect(() => { void api.getErrorReports().then(setReports).catch(() => {}); }, []);
   useEffect(() => { let alive = true; void api.getAutoStart().then((v) => { if (alive) setAuto(v); }).catch((e) => { if (alive) setError(String(e)); }).finally(() => { if (alive) setBusy(false); }); return () => { alive = false; }; }, []);
   const change = async (fn: () => Promise<void>) => { setBusy(true); setError(""); try { await fn(); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
@@ -644,9 +645,11 @@ export function SettingsScreen({ motion, startup, onMotion, onStartup, baseDir, 
           {reports?.available && <div className="setrow" data-tip="Если обход не помогает или приложение падает, отправлять разработчику отчёт с журналом. IP-адреса, ключи и личные пути вырезаются."><strong>Отчёты об ошибках</strong><Toggle label="Отправлять отчёты об ошибках" checked={reports.enabled} disabled={busy} onChange={(v) => void change(async () => setReports(await api.setErrorReports(v)))} /></div>}
           {reports?.available && <ReportTelegramRow />}
           <button type="button" className="settile__folder" data-tip={baseDir || "%LOCALAPPDATA%\\Evasion"} onClick={() => void api.openDataFolder()}><Icon name="folder" size={15} />Папка данных</button>
+          {!isMac && <button type="button" className="settile__folder settile__folder--danger" data-tip="Остановить обход, убрать все изменения в системе и удалить программу" onClick={() => setRemoving(true)}><Icon name="power" size={15} />Удалить Evasion</button>}
         </section>
       </div>
       {(error || tuning.error) && <Note tone="warn" icon="alert">{error || tuning.error}</Note>}
+      <Dialog open={removing} onClose={() => setRemoving(false)} icon="power" title="Удалить Evasion?" text="Обход остановится, правки hosts и автозапуск будут сняты, папка данных, драйвер и сам Evasion.exe удалятся. Настройки не сохранятся."><Button kind="ghost" data-autofocus onClick={() => setRemoving(false)}>Отмена</Button><Button kind="solid" onClick={() => { setRemoving(false); void change(() => api.uninstall()); }}>Удалить</Button></Dialog>
     </div>
   );
 }

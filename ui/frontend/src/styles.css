@@ -712,6 +712,7 @@ select.field option { background: var(--tile-2); color: var(--ink); }
 .setrow strong { display: block; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .setrow small { display: block; color: var(--ink-3); font-size: 11.5px; }
 .settile__folder { margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; border-radius: 14px; background: var(--tile-lit); font-size: 12.5px; font-weight: 500; transition: background .3s, transform .5s var(--spring); }
+.settile__folder--danger { margin-top: 8px; color: #ff6b6b; }
 .settile__folder:hover { background: var(--raise-2); transform: translateY(-1px); }
 
 .themes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
