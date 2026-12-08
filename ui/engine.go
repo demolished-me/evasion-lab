@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -312,6 +313,7 @@ func (m *engineManager) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 	case m.stopAsked:
 		// Убит по таймауту остановки.
 		m.phase = phaseStopped
+		go clearEngineProxyScript(cmd.Path, cmd.Dir)
 		if m.lastErr == "" {
 			m.lastErr = "движок не остановился штатно и был завершён принудительно"
 		}
@@ -319,6 +321,7 @@ func (m *engineManager) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 		m.phase = phaseStopped
 	default:
 		m.phase = phaseFailed
+		go clearEngineProxyScript(cmd.Path, cmd.Dir)
 		if m.lastErr == "" {
 			m.lastErr = fmt.Sprintf("движок завершился: %v", err)
 		}
@@ -606,4 +609,16 @@ func (m *engineManager) awaitStartup() error {
 		return errors.New(state.Error)
 	}
 	return errors.New("движок завершился до подтверждения готовности")
+}
+
+// clearEngineProxyScript: движок, завершённый аварийно, не успевает убрать из
+// Windows свой сценарий прокси (Instagram и Threads); его снимает отдельный
+// короткий запуск. Пока жив другой экземпляр движка, сценарий не трогается.
+func clearEngineProxyScript(engine, dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, engine, "cleanup", "--proxy-script")
+	cmd.Dir = dir
+	hideConsole(cmd)
+	_ = cmd.Run()
 }
