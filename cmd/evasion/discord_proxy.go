@@ -86,7 +86,9 @@ func startDiscordWatchProxy(parent context.Context, listen string, logger *slog.
 	picker.path, picker.pin, picker.unpin = discordAddrPath, pinDiscordAddrBlock, unpinDiscordAddrBlock
 	var server *discordproxy.Server
 	picker.onPick = func() { server.Drop(discordAddrHost) }
-	server = &discordproxy.Server{Dial: picker.dial, Passthrough: dial, NoReply: discordNoReply, Logger: logger, StatsFile: discordProxyStatsPath, OnStall: func(host string) {
+	split := newHelloSplit(logger)
+	server = &discordproxy.Server{Dial: picker.dial, Passthrough: dial, NoReply: discordNoReply, Logger: logger, StatsFile: discordProxyStatsPath, SplitHello: split.enabled, OnStall: func(host string) {
+		split.stalled(host)
 		if discordAddrHost(host) {
 			picker.recheck()
 		}

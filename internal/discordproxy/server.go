@@ -41,6 +41,9 @@ type Server struct {
 	NoReply time.Duration
 	// OnStall вызывается для каждого соединения, оборванного по NoReply.
 	OnStall func(host string)
+	// SplitHello, если задан и вернул true для узла Discord, отправляет его
+	// ClientHello двумя записями TLS с границей внутри имени узла.
+	SplitHello func(host string) bool
 	// PAC, если задан, отдаётся по GET /proxy.pac: сценарий автонастройки
 	// прокси, по которому браузер приводит сюда выбранные сайты.
 	PAC    func() string
@@ -359,8 +362,10 @@ func (s *Server) handle(ctx context.Context, client net.Conn) {
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
+	own := true
 	target, err := allowedTarget(req.Host)
 	if err != nil {
+		own = false
 		target, err = passthroughTarget(req.Host)
 		if err != nil || s.Passthrough == nil {
 			s.warn("прокси Discord: адрес отклонён", "адрес", req.Host)
@@ -436,7 +441,17 @@ func (s *Server) handle(ctx context.Context, client net.Conn) {
 
 	done := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(clientReply{countingWriter{w: upstream, n: &up, total: &stats.up, stamp: &lastUp}, records, &pending}, reader)
+		toUpstream := clientReply{countingWriter{w: upstream, n: &up, total: &stats.up, stamp: &lastUp}, records, &pending}
+		var err error
+		if own && s.SplitHello != nil && s.SplitHello(host) {
+			var hello []byte
+			if hello, err = splitHello(reader, host); err == nil && hello != nil {
+				_, err = toUpstream.Write(hello)
+			}
+		}
+		if err == nil {
+			_, _ = io.Copy(toUpstream, reader)
+		}
 		_ = upstream.Close()
 		_ = client.Close()
 		close(done)
