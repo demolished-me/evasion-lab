@@ -1,0 +1,389 @@
+From d13bb65c98d5bb012cee39554e3c8173c2904dd8 Mon Sep 17 00:00:00 2001
+From: "god.memphis66.6" <god.memphis66.6@gmail.com>
+Date: Thu, 10 Dec 2026 20:39:42 +0000
+Subject: [PATCH] Discord: keep the client on the restored address it already
+ uses when it passes; connection diagnostics: count a reset once per live
+ connection
+
+Co-Authored-By: Devin AI <158243242+devin-ai-integration[bot]@users.noreply.github.com>
+---
+ cmd/evasion/conndiag.go           | 22 +++++++---------
+ cmd/evasion/conndiag_test.go      | 33 +++++++++++++++++++++--
+ cmd/evasion/discord_addr.go       | 38 ++++++++++++++++++++------
+ cmd/evasion/discord_addr_test.go  | 44 +++++++++++++++++++++++++++++++
+ cmd/evasion/intercept.go          |  4 +--
+ internal/intercept/engine.go      | 26 +++++++++++++-----
+ internal/intercept/engine_test.go | 34 ++++++++++++++++++++++++
+ 7 files changed, 170 insertions(+), 31 deletions(-)
+
+diff --git a/cmd/evasion/conndiag.go b/cmd/evasion/conndiag.go
+index 6b421aa..eb9c972 100644
+--- a/cmd/evasion/conndiag.go
++++ b/cmd/evasion/conndiag.go
+@@ -195,25 +195,23 @@ func (d *connDiag) synAck(ip netip.Addr, ttl uint8) {
+ 	d.mu.Unlock()
+ }
+ 
+-// reset — входящий RST к соединению, где недавно был десинк.
+-func (d *connDiag) reset(sni string, strategy core.StrategyID, remote netip.Addr, ttl uint8) {
++// reset — входящий RST к соединению flowID, где недавно был десинк. Засчитывается
++// один раз на соединение и только пока оно не признано удачным: RST, которым
++// сервер закрывает отработавшее соединение, и повторные RST того же
++// соединения срывом не считаются.
++func (d *connDiag) reset(flowID uint64, sni string, strategy core.StrategyID, remote netip.Addr, ttl uint8) {
+ 	if d == nil || sni == "" {
+ 		return
+ 	}
+ 	d.mu.Lock()
+ 	defer d.mu.Unlock()
++	f := d.flows[flowID]
++	if f == nil || f.failed || d.now().Sub(f.at) >= connDiagSettle {
++		return
++	}
++	f.failed = true
+ 	st := d.stat(sni)
+ 	st.Reset++
+-	// Сброс относится к самому свежему ещё живому соединению с этим именем.
+-	var newest *connDiagFlow
+-	for _, f := range d.flows {
+-		if f.sni == sni && !f.failed && (newest == nil || f.at.After(newest.at)) {
+-			newest = f
+-		}
+-	}
+-	if newest != nil {
+-		newest.failed = true
+-	}
+ 	detail := fmt.Sprintf("TTL сброса %d", ttl)
+ 	kind := "сброс"
+ 	if want, ok := d.synTTL[remote.Unmap()]; ok {
+diff --git a/cmd/evasion/conndiag_test.go b/cmd/evasion/conndiag_test.go
+index 71bf115..3eb7f0f 100644
+--- a/cmd/evasion/conndiag_test.go
++++ b/cmd/evasion/conndiag_test.go
+@@ -19,8 +19,8 @@ func TestConnDiagClassifiesOutcomes(t *testing.T) {
+ 	d.hello(2, "rr1---sn-x.googlevideo.com") // ClientHello повторён тем же соединением — один срыв
+ 	ip := netip.MustParseAddr("162.159.135.232")
+ 	d.synAck(ip, 57)
+-	d.reset("gateway.discord.gg", "s2", ip, 249)
+-	d.reset("gateway.discord.gg", "s2", ip, 57)
++	d.reset(3, "gateway.discord.gg", "s2", ip, 249)
++	d.reset(4, "gateway.discord.gg", "s2", ip, 57)
+ 	d.stall("www.youtube.com")
+ 	now = now.Add(connDiagSettle + time.Second)
+ 	got := d.summary()
+@@ -51,3 +51,32 @@ func TestConnServiceGroups(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestConnDiagResetCountsOncePerLiveConnection(t *testing.T) {
++	d := newConnDiag(t.TempDir(), nil)
++	now := time.Now()
++	d.now = func() time.Time { return now }
++	ip := netip.MustParseAddr("142.250.1.1")
++	d.synAck(ip, 122)
++	const sni = "rr1---sn-x.googlevideo.com"
++	d.hello(1, sni)
++	d.hello(2, sni)
++	d.hello(3, sni)
++	// Три RST одного соединения — один срыв, и не у соседнего соединения.
++	d.reset(1, sni, "s", ip, 122)
++	d.reset(1, sni, "s", ip, 122)
++	d.reset(1, sni, "s", ip, 122)
++	// RST к соединению, которого диагностика не видела, не считается.
++	d.reset(99, sni, "s", ip, 122)
++	// Соединение 2 прожило дольше срока удачи: RST — штатное закрытие.
++	now = now.Add(connDiagSettle)
++	d.reset(2, sni, "s", ip, 122)
++	now = now.Add(time.Second)
++	got := d.summary()
++	if want := "YouTube видео: подключений 3, удачно 2, без ответа 0, сброс 1 (провайдером 0)"; !strings.Contains(got, want) {
++		t.Fatalf("summary %q lacks %q", got, want)
++	}
++	if len(d.recent) != 1 {
++		t.Fatalf("recent = %+v", d.recent)
++	}
++}
+diff --git a/cmd/evasion/discord_addr.go b/cmd/evasion/discord_addr.go
+index d281b36..e1dba94 100644
+--- a/cmd/evasion/discord_addr.go
++++ b/cmd/evasion/discord_addr.go
+@@ -261,8 +261,9 @@ func (p *discordAddrPicker) adopt(ctx context.Context, good []string, save bool)
+ 	changed := strings.Join(prev, ",") != strings.Join(good, ",")
+ 	repin := p.restored
+ 	// Соединения на адресах, оставшихся рабочими, обрывать незачем: рвутся
+-	// только те, чей адрес выпал из набора.
+-	drop := changed && (len(prev) == 0 || repin || discordAddrLost(p.served, prev, good))
++	// только те, чей адрес выпал из набора. Это верно и для адресов прошлого
++	// запуска: подтверждённый проверкой адрес не заморожен.
++	drop := changed && (len(prev) == 0 || discordAddrLost(p.served, prev, good))
+ 	p.good, p.restored = good, false
+ 	if changed {
+ 		kept := make(map[string]bool, len(p.served))
+@@ -469,13 +470,14 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 	// отвечают только по таймауту, ждать их клиенту незачем.
+ 	var pickMu sync.Mutex
+ 	picked := had
++	var pickedIP string
+ 	early := func(ip string) {
+ 		pickMu.Lock()
+ 		defer pickMu.Unlock()
+ 		if picked || ctx.Err() != nil {
+ 			return
+ 		}
+-		picked = true
++		picked, pickedIP = true, ip
+ 		p.adopt(ctx, []string{ip}, true)
+ 		if p.log != nil {
+ 			p.log.Info("подбор адреса Discord: найден рабочий адрес, клиент переведён на него", "адрес", ip)
+@@ -498,8 +500,19 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 	}
+ 	// Группы проверяются одновременно. Адрес прошлого итога берётся первым,
+ 	// за ним собственные адреса Discord, последними посторонние той же сети.
+-	priorDone, ownDone, poolDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+-	var ownGood, ownReport, poolGood, poolReport []string
++	// Из адресов прошлого запуска первым ждётся тот, на котором клиент уже
++	// сидит: если он отдаёт загрузку, клиент с него не уходит.
++	head, rest := prior, []string(nil)
++	if !had && len(prior) > 1 {
++		head, rest = prior[:1], prior[1:]
++	}
++	headDone, priorDone, ownDone, poolDone := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
++	var restGood, restReport, ownGood, ownReport, poolGood, poolReport []string
++	go func() {
++		defer close(priorDone)
++		restGood, restReport = p.test(ctx, rest, after(headDone, discordAddrPriorGrace))
++		<-headDone
++	}()
+ 	go func() {
+ 		defer close(ownDone)
+ 		ownGood, ownReport = p.test(ctx, own, after(priorDone, discordAddrPriorGrace))
+@@ -508,12 +521,15 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 		defer close(poolDone)
+ 		poolGood, poolReport = p.test(ctx, pool, after(ownDone, discordAddrPoolGrace))
+ 	}()
+-	good, report := p.test(ctx, prior, early)
+-	close(priorDone)
++	good, report := p.test(ctx, head, early)
++	close(headDone)
++	<-priorDone
+ 	<-ownDone
+ 	<-poolDone
+ 	// Порядок прежний: адреса прошлого итога остаются первыми, клиент с них
+-	// не уходит.
++	// не уходит. Адрес, на который клиент уже переведён, идёт первым.
++	good = append(good, restGood...)
++	report = append(report, restReport...)
+ 	good = append(good, ownGood...)
+ 	report = append(report, ownReport...)
+ 	source := "собственные адреса Discord"
+@@ -521,6 +537,12 @@ func (p *discordAddrPicker) scan(ctx context.Context) bool {
+ 	if len(good) == 0 {
+ 		good, source = poolGood, "другие адреса той же сети"
+ 	}
++	pickMu.Lock()
++	first := pickedIP
++	pickMu.Unlock()
++	if i := slices.Index(good, first); i > 0 {
++		good = append(append([]string{first}, good[:i]...), good[i+1:]...)
++	}
+ 	if ctx.Err() != nil {
+ 		return false
+ 	}
+diff --git a/cmd/evasion/discord_addr_test.go b/cmd/evasion/discord_addr_test.go
+index 705cf51..296d2ca 100644
+--- a/cmd/evasion/discord_addr_test.go
++++ b/cmd/evasion/discord_addr_test.go
+@@ -426,3 +426,47 @@ func TestDiscordAddrDropsOnlyWhenAddressInUseIsLost(t *testing.T) {
+ 		t.Fatalf("соединения на выпавшем адресе не оборваны: %d", drops)
+ 	}
+ }
++
++// Адресов прошлого запуска несколько, и первым отвечает не тот, на котором
++// сидит клиент: клиент остаётся на своём адресе, соединения не обрываются и
++// после полной проверки клиент не переводится на другой адрес.
++func TestDiscordAddrRestoredInUseAddressKeptWhenNeighbourAnswersFirst(t *testing.T) {
++	a, b := "8.6.112.0", "162.159.128.233"
++	path := t.TempDir() + "/addr.json"
++	saved := `{"addrs":["` + a + `","` + b + `"],"at":"` + time.Now().UTC().Format(time.RFC3339) + `"}`
++	if err := os.WriteFile(path, []byte(saved), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	old := discordAddrFirstWait
++	discordAddrFirstWait = 10 * time.Millisecond
++	t.Cleanup(func() { discordAddrFirstWait = old })
++	f := newAddrFixture(
++		map[string][]string{"discord.com": {a, b}},
++		nil,
++		// Набор в тесте не дозванивается, поэтому сертификат подтверждает
++		// только a: иначе dial отметил бы оба адреса как занятые.
++		map[string]bool{a + "|discord.com": true},
++	)
++	f.p.probe = func(_ context.Context, ip string) (string, bool) {
++		if ip == a {
++			time.Sleep(200 * time.Millisecond)
++		}
++		return "", true
++	}
++	drops := 0
++	f.p.path = path
++	f.p.onPick = func() { drops++ }
++	f.p.restore()
++	if got := f.dial("discord.com:443"); got != a+":443" {
++		t.Fatalf("до проверки соединение ушло на %s", got)
++	}
++	if !f.p.scan(context.Background()) {
++		t.Fatal("подбор не нашёл рабочий адрес")
++	}
++	if got := f.dial("discord.com:443"); got != a+":443" {
++		t.Fatalf("после проверки соединение ушло на %s", got)
++	}
++	if drops != 0 {
++		t.Fatalf("соединения оборваны %d раз при работающем адресе", drops)
++	}
++}
+diff --git a/cmd/evasion/intercept.go b/cmd/evasion/intercept.go
+index 00924a7..2b70d21 100644
+--- a/cmd/evasion/intercept.go
++++ b/cmd/evasion/intercept.go
+@@ -807,8 +807,8 @@ func startInboundObserver(ctx context.Context, engine *intercept.Engine, logger
+ 			}
+ 		}()
+ 		onRST := func(remote netip.AddrPort, localPort uint16, ttl uint8) {
+-			if sni, strategy, ok := engine.DesyncSNI(remote, localPort); ok {
+-				diag.reset(sni, strategy, remote.Addr(), ttl)
++			if sni, strategy, flowID, ok := engine.DesyncFlow(remote, localPort); ok {
++				diag.reset(flowID, sni, strategy, remote.Addr(), ttl)
+ 			}
+ 			engine.OnInboundRST(remote, localPort)
+ 		}
+diff --git a/internal/intercept/engine.go b/internal/intercept/engine.go
+index 7b8d8d2..bf9894e 100644
+--- a/internal/intercept/engine.go
++++ b/internal/intercept/engine.go
+@@ -226,6 +226,7 @@ type desyncKey struct {
+ type desyncRecord struct {
+ 	sni        string
+ 	strategyID core.StrategyID
++	flowID     uint64
+ 	at         time.Time
+ }
+ 
+@@ -1129,7 +1130,7 @@ func (e *Engine) execDesync(ctx context.Context, tmpl capture.Packet, payload []
+ 		if e.obs != nil {
+ 			e.obs.OnStrategyApplied(flowID, sni, sel.ID)
+ 		}
+-		e.rememberDesync(tmpl, sni, sel.ID, localPort)
++		e.rememberDesync(tmpl, sni, sel.ID, localPort, flowID)
+ 		e.log.Debug("стратегия применена", "sni", sni, "strategy", sel.ID)
+ 		return false
+ 	}
+@@ -1149,13 +1150,13 @@ func (e *Engine) execDesync(ctx context.Context, tmpl capture.Packet, payload []
+ 	return finish(err, sent)
+ }
+ 
+-func (e *Engine) rememberDesync(tmpl capture.Packet, sni string, strategyID core.StrategyID, localPort uint16) {
++func (e *Engine) rememberDesync(tmpl capture.Packet, sni string, strategyID core.StrategyID, localPort uint16, flowID uint64) {
+ 	key, ok := desyncKeyForPacket(tmpl)
+ 	if !ok {
+ 		return
+ 	}
+ 	key.localPort = localPort
+-	e.rememberDesyncAt(key, sni, strategyID, e.now())
++	e.rememberDesyncFlowAt(key, sni, strategyID, flowID, e.now())
+ }
+ 
+ func desyncKeyForPacket(tmpl capture.Packet) (desyncKey, bool) {
+@@ -1198,6 +1199,10 @@ func desyncKeyForPacket(tmpl capture.Packet) (desyncKey, bool) {
+ }
+ 
+ func (e *Engine) rememberDesyncAt(key desyncKey, sni string, strategyID core.StrategyID, now time.Time) {
++	e.rememberDesyncFlowAt(key, sni, strategyID, 0, now)
++}
++
++func (e *Engine) rememberDesyncFlowAt(key desyncKey, sni string, strategyID core.StrategyID, flowID uint64, now time.Time) {
+ 	if !key.remote.IsValid() || strategyID == "" {
+ 		return
+ 	}
+@@ -1218,7 +1223,7 @@ func (e *Engine) rememberDesyncAt(key desyncKey, sni string, strategyID core.Str
+ 		}
+ 		delete(e.recentDesync, oldestKey)
+ 	}
+-	e.recentDesync[key] = desyncRecord{sni: sni, strategyID: strategyID, at: now}
++	e.recentDesync[key] = desyncRecord{sni: sni, strategyID: strategyID, flowID: flowID, at: now}
+ }
+ 
+ func (e *Engine) takeRecentDesyncForPacket(pkt capture.Packet) (desyncRecord, bool) {
+@@ -1247,17 +1252,24 @@ func (e *Engine) takeDesync(key desyncKey, now time.Time, window time.Duration)
+ // localPort, если к нему недавно применялся десинк. Запись не забирается:
+ // по ней же движок потом засчитывает срыв (OnInboundRST).
+ func (e *Engine) DesyncSNI(remote netip.AddrPort, localPort uint16) (string, core.StrategyID, bool) {
++	sni, strategyID, _, ok := e.DesyncFlow(remote, localPort)
++	return sni, strategyID, ok
++}
++
++// DesyncFlow — то же, что DesyncSNI, и метка потока, которую получили
++// наблюдатели в OnClientHelloSeen и OnStrategyApplied.
++func (e *Engine) DesyncFlow(remote netip.AddrPort, localPort uint16) (string, core.StrategyID, uint64, bool) {
+ 	if e == nil || !remote.IsValid() {
+-		return "", "", false
++		return "", "", 0, false
+ 	}
+ 	key := desyncKey{remote: netip.AddrPortFrom(remote.Addr().Unmap(), remote.Port()), localPort: localPort}
+ 	e.failureMu.Lock()
+ 	defer e.failureMu.Unlock()
+ 	record, ok := e.recentDesync[key]
+ 	if !ok {
+-		return "", "", false
++		return "", "", 0, false
+ 	}
+-	return record.sni, record.strategyID, true
++	return record.sni, record.strategyID, record.flowID, true
+ }
+ 
+ // rememberPlain запоминает имя соединения вне радиуса: если оно зависнет после
+diff --git a/internal/intercept/engine_test.go b/internal/intercept/engine_test.go
+index 26b5be2..83a5d24 100644
+--- a/internal/intercept/engine_test.go
++++ b/internal/intercept/engine_test.go
+@@ -1485,3 +1485,37 @@ func TestStallOutsideRadiusReachesOnStall(t *testing.T) {
+ 		t.Fatalf("срыв засчитан стратегии, хотя приём не применялся: %v", provider.failures)
+ 	}
+ }
++
++// TestDesyncFlowReturnsObserverFlowID: по адресу и локальному порту RST
++// находится та же метка потока, что ушла наблюдателям при применении приёма.
++func TestDesyncFlowReturnsObserverFlowID(t *testing.T) {
++	engine, err := New(Options{
++		Source: capture.NewSyntheticSource(),
++		Sink:   &capture.SyntheticSink{},
++		Flows:  flow.NewTable(16, time.Minute, testDetector),
++		Provider: fakeProvider{
++			matchSNI: "youtube.com",
++			sel:      proxy.Selection{Strategy: fragStrategy(5), ID: core.StrategyID("sid1")},
++		},
++		Exec:  packetexec.New(),
++		Parse: fixedParser("youtube.com"),
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	tmpl := packetV4(t, helloPayload, core.DirectionOutbound)
++	if engine.execDesync(context.Background(), tmpl, helloPayload, nil, baseSeq, "youtube.com", 50000, 42, false, 0, func() {}) {
++		t.Fatal("execDesync did not apply the strategy")
++	}
++	remote := netip.MustParseAddrPort("93.184.216.34:443")
++	sni, id, flowID, ok := engine.DesyncFlow(remote, 50000)
++	if !ok || sni != "youtube.com" || id != "sid1" || flowID != 42 {
++		t.Fatalf("DesyncFlow = %q %q %d %v", sni, id, flowID, ok)
++	}
++	if sni2, id2, ok2 := engine.DesyncSNI(remote, 50000); !ok2 || sni2 != sni || id2 != id {
++		t.Fatalf("DesyncSNI = %q %q %v", sni2, id2, ok2)
++	}
++	if _, _, _, ok := engine.DesyncFlow(remote, 50001); ok {
++		t.Fatal("DesyncFlow matched another local port")
++	}
++}
+-- 
+2.56.0
+
