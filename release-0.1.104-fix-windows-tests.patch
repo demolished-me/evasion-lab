@@ -1,0 +1,119 @@
+From d2d435f2f2cf78702084b9d720c3c6be083731c3 Mon Sep 17 00:00:00 2001
+From: "god.memphis66.6" <god.memphis66.6@gmail.com>
+Date: Thu, 10 Dec 2026 17:36:42 +0000
+Subject: [PATCH] WARP pool: unique file names on Windows (coarse clock made
+ the second device overwrite the first); tunnel test waits for WireGuard
+ handshake retry
+
+Co-Authored-By: Devin AI <158243242+devin-ai-integration[bot]@users.noreply.github.com>
+---
+ cmd/evasion/warp_pool.go              | 17 +++++++++++++++--
+ cmd/evasion/warp_pool_test.go         | 18 ++++++++++++++++++
+ cmd/evasion/warp_prewarm.go           |  4 +---
+ internal/tunnel/wireguard_e2e_test.go |  7 +++++--
+ 4 files changed, 39 insertions(+), 7 deletions(-)
+
+diff --git a/cmd/evasion/warp_pool.go b/cmd/evasion/warp_pool.go
+index 063df5b..97eaad1 100644
+--- a/cmd/evasion/warp_pool.go
++++ b/cmd/evasion/warp_pool.go
+@@ -108,8 +108,7 @@ func fillWARPPool(ctx context.Context, dir string, register func(context.Context
+ 		if err != nil {
+ 			return added, err
+ 		}
+-		name := strconv.FormatInt(time.Now().UnixNano(), 10) + ".json"
+-		if err := saveWARPAccount(filepath.Join(dir, warpPoolDir, name), acc); err != nil {
++		if err := saveWARPAccount(newWARPPoolPath(dir, ""), acc); err != nil {
+ 			return added, err
+ 		}
+ 		added++
+@@ -117,6 +116,20 @@ func fillWARPPool(ctx context.Context, dir string, register func(context.Context
+ 	return added, nil
+ }
+ 
++// newWARPPoolPath — свободное имя файла в запасе. Часы Windows идут шагами
++// около миллисекунды, и два устройства подряд получали одно имя: второе
++// затирало первое.
++func newWARPPoolPath(dir, prefix string) string {
++	base := filepath.Join(dir, warpPoolDir, prefix+strconv.FormatInt(time.Now().UnixNano(), 10))
++	path := base + ".json"
++	for i := 1; ; i++ {
++		if _, err := os.Lstat(path); err != nil {
++			return path
++		}
++		path = base + "-" + strconv.Itoa(i) + ".json"
++	}
++}
++
+ // warpPoolFillDue — пора ли пополнять запас этой папки, и отметка о начале.
+ func warpPoolFillDue(dir string, now time.Time) bool {
+ 	warpPoolMu.Lock()
+diff --git a/cmd/evasion/warp_pool_test.go b/cmd/evasion/warp_pool_test.go
+index e2aec94..fee5994 100644
+--- a/cmd/evasion/warp_pool_test.go
++++ b/cmd/evasion/warp_pool_test.go
+@@ -285,3 +285,21 @@ func TestStartWARPPoolFillRegistersThroughTunnelDialer(t *testing.T) {
+ 		time.Sleep(10 * time.Millisecond)
+ 	}
+ }
++
++func TestNewWARPPoolPathNeverReusesName(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.MkdirAll(filepath.Join(dir, warpPoolDir), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	seen := map[string]bool{}
++	for range 20 {
++		p := newWARPPoolPath(dir, "team-")
++		if seen[p] {
++			t.Fatalf("имя %s выдано дважды", p)
++		}
++		seen[p] = true
++		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++}
+diff --git a/cmd/evasion/warp_prewarm.go b/cmd/evasion/warp_prewarm.go
+index c097fc3..0789341 100644
+--- a/cmd/evasion/warp_prewarm.go
++++ b/cmd/evasion/warp_prewarm.go
+@@ -7,7 +7,6 @@ import (
+ 	"net/http"
+ 	"os"
+ 	"path/filepath"
+-	"strconv"
+ 	"time"
+ 
+ 	"github.com/fitting-1c/evasion/internal/warp"
+@@ -86,8 +85,7 @@ func consumeWARPTeamToken(ctx context.Context, dir string, logger *slog.Logger)
+ 			}
+ 			break
+ 		}
+-		name := "team-" + strconv.FormatInt(time.Now().UnixNano(), 10) + ".json"
+-		if err := saveWARPAccount(filepath.Join(dir, warpPoolDir, name), acc); err != nil {
++		if err := saveWARPAccount(newWARPPoolPath(dir, "team-"), acc); err != nil {
+ 			logger.Warn("Zero Trust: устройство не сохранено", "err", err)
+ 			break
+ 		}
+diff --git a/internal/tunnel/wireguard_e2e_test.go b/internal/tunnel/wireguard_e2e_test.go
+index be27e73..4ba17a6 100644
+--- a/internal/tunnel/wireguard_e2e_test.go
++++ b/internal/tunnel/wireguard_e2e_test.go
+@@ -215,8 +215,11 @@ func TestOpenWithFallbackParallelVerifiesUDP(t *testing.T) {
+ 	echoVia(t, tn)
+ 	tn.Close()
+ 
+-	// Два живых адреса в одной пачке: проигравший закрывается.
+-	tn, err = OpenWithFallbackEndpoints(ctx, Options{Account: acc}, []string{srv.Addr, srv.Addr}, 5*time.Second, 2)
++	// Два живых адреса в одной пачке: проигравший закрывается. Оба клиента
++	// с одним ключом шлют рукопожатие разом, и пир может отбросить их как
++	// повтор (на Windows отметки времени грубые); WireGuard повторяет через
++	// 5 с, поэтому срок с запасом на повтор.
++	tn, err = OpenWithFallbackEndpoints(ctx, Options{Account: acc}, []string{srv.Addr, srv.Addr}, 15*time.Second, 2)
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-- 
+2.56.0
+
